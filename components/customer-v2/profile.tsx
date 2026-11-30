@@ -280,7 +280,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     </div>
     {qrOpen && (
       <Dialog open onOpenChange={(v) => !v && setQrOpen(false)}>
-        <DialogContent className="max-w-md rounded-[28px] p-6">
+        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">{vendor.businessName} QR Code</DialogTitle>
             <DialogDescription>Scan to view kitchen menu, schedule orders, and share with neighbours.</DialogDescription>
