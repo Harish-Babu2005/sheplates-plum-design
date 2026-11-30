@@ -1131,6 +1131,7 @@ function ItemPricing({ session, state, setState }: { session: DemoSession; state
   const [onlyCustom, setOnlyCustom] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
+  const [mapBusy, setMapBusy] = useState(false);
 
   const products = state.products
     .filter((x) => x.vendorId === vendorId)
@@ -2601,6 +2602,37 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
       }
     }
   }
+  async function saveOnboardingAddress() {
+    const trimmed = address.trim();
+    if (!trimmed) return toast.error("Enter your delivery address first");
+    let nextCoords = coords;
+    if (!Number.isFinite(nextCoords.lat) || !Number.isFinite(nextCoords.lng)) {
+      setMapBusy(true);
+      try {
+        const place = await findLocation({ address: trimmed });
+        nextCoords = { lat: place.latitude, lng: place.longitude };
+        setAddress(place.address);
+        setCoords(nextCoords);
+      } catch {
+        // Keep manually entered address even if geocoding is unavailable.
+      } finally {
+        setMapBusy(false);
+      }
+    }
+    try {
+      if (session.userId && isLiveSupabaseMode() && Number.isFinite(nextCoords.lat) && Number.isFinite(nextCoords.lng)) {
+        await saveLiveCustomerLocation({
+          userId: session.userId,
+          address: trimmed,
+          latitude: nextCoords.lat!,
+          longitude: nextCoords.lng!,
+        });
+      }
+      toast.success("Delivery address saved");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address could not be saved"));
+    }
+  }
   function continueSetup() {
     if (step === 1 && !address.trim()) return toast.error("Enter your delivery address first");
     if (step === 1 && (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lng))) return toast.error("Confirm your delivery pin with GPS, an address suggestion, or the map before continuing");
@@ -2661,7 +2693,7 @@ function CustomerOnboarding({ session, onSave, onLogout, onSwitchToVendor }: { s
       toast.success("Your food profile and exact service pin are ready");
     } catch (error) { toast.error(errorMessage(error, "Profile could not be saved")); }
   }
-  return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><div className="flex items-center gap-4"><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[#155F65]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
+  return <div className="app-shell-bg sp-v7 min-h-screen p-4 sm:p-8"><div className="mx-auto flex max-w-5xl items-center justify-between"><Logo /><div className="flex items-center gap-4"><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div></div><div className="mx-auto mt-5 grid max-w-5xl overflow-hidden rounded-[30px] surface-card sm:mt-8 sm:rounded-[36px] lg:grid-cols-[.82fr_1.18fr]"><div className="sp-onboarding-side surface-dark p-8 text-white sm:p-10"><div className="grid size-12 place-items-center rounded-2xl bg-[#155F65]"><HeartPulse /></div><h1 className="mt-8 text-xl font-black tracking-[-.02em]">Help She Agent understand your home.</h1><p className="mt-4 leading-7 text-white/60">Your address finds serviceable vendors. Your food preferences help personalize products and calorie guidance. You remain in control of every purchase.</p><div className="mt-8 space-y-3 text-sm">{["Location & household", "Diet, allergies & goals", "Review your private profile"].map((item, index) => <div key={item} className={`flex items-center gap-3 rounded-xl p-3 ${step === index + 1 ? "bg-white/10 text-white" : "text-white/45"}`}><span className={`grid size-7 place-items-center rounded-full ${step > index + 1 ? "bg-[#155F65]" : "border border-white/25"}`}>{step > index + 1 ? <Check className="size-4" /> : index + 1}</span>{item}</div>)}</div></div><div className="p-7 sm:p-10"><p className="text-xs font-black uppercase tracking-[.16em] text-[#b42332]">Customer setup · {step}/3</p>{step === 1 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Where should we serve you?</h2><p className="text-sm text-stone-500">Use GPS or enter an address and choose a suggestion, then drag the map pin to your exact delivery point. Confirmed coordinates are required to continue.</p><Field label="Delivery address"><Textarea value={address} onChange={(e) => { ++pinLookup.current; setAddress(e.target.value); setCoords({}); }} placeholder="Flat, street, landmark, area, city and PIN" /></Field><LocationSuggestions query={address} onSelect={(place) => { ++pinLookup.current; setAddress(place.address); setCoords({ lat: place.latitude, lng: place.longitude }); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="h-11 rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use my current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="h-11 rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveOnboardingAddress()} disabled={mapBusy} className="h-11 rounded-xl bg-[#155F65]"><Check />Save address</Button></div><MapPreview lat={coords.lat} lng={coords.lng} radius={2} label="Delivery location" onPinChange={movePin} /><Field label="Household size"><input ref={householdRef} id="customer-household-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field></div>}
     {step === 2 && <div className="mt-5 space-y-5"><h2 className="text-lg font-black">Food preferences</h2><Field label="Diet"><Select value={diet} onValueChange={setDiet}><SelectTrigger className="h-11 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{STANDARD_DIETS.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><ChoiceGroup label="Allergies" options={STANDARD_ALLERGIES as unknown as string[]} value={allergies} setValue={setAllergies} /><ChoiceGroup label="Health goals" options={STANDARD_GOALS as unknown as string[]} value={goals} setValue={setGoals} /><Field label="Household size"><input ref={householdStep2Ref} id="customer-household-step2-input" type="number" min="1" max="20" step="1" value={household} onChange={(e) => { const val = e.target.value; const num = Number(val); setHousehold(num); const prob = householdProblem(val === "" ? "" : num); setHouseholdError(prob || ""); }} className={inputClass} />{householdError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{householdError}</p>}</Field><Field label="Dislikes or instructions"><input value={dislikes} onChange={(e) => setDislikes(e.target.value)} className={inputClass} placeholder="Example: no coriander, mild spice" /></Field></div>}
     {step === 3 && <div className="mt-5"><h2 className="text-lg font-black">Review your food profile</h2><div className="mt-5 space-y-3 rounded-2xl bg-[#EEF2F2] p-5 text-sm"><Review label="Address" value={address} /><Review label="Household" value={`${household} people`} /><Review label="Diet" value={diet} /><Review label="Allergies" value={allergies.join(", ") || "None selected"} /><Review label="Goals" value={goals.join(", ") || "None selected"} /></div><div className="mt-4 space-y-3 rounded-2xl border border-stone-200 bg-white p-4"><div><h3 className="text-sm font-black">Customer account privacy</h3><p className="mt-1 text-xs leading-5 text-stone-500">Choose whether other customers can follow you directly or need your approval first.</p></div><div className="grid gap-2 sm:grid-cols-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Public</b><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><b className="block text-sm">Private</b><span className="mt-1 block text-xs text-stone-500">Approve follow requests before they follow you.</span></button></div></div><div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900"><b>Important:</b> calorie and nutrition values are estimates, not medical advice. Verify labels and allergens with the vendor.</div></div>}
     <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 3 ? <Button onClick={continueSetup} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={finish} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><Check />Save profile</Button>}</div></div></div></div>;
@@ -2737,6 +2769,29 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   }
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  async function saveStoreAddress() {
+    const trimmed = form.address.trim();
+    if (!trimmed) {
+      setAddressError("Please enter the store address.");
+      addressRef.current?.focus();
+      return toast.error("Enter the store address first");
+    }
+    setAddressError("");
+    if (!Number.isFinite(form.lat) || !Number.isFinite(form.lng)) {
+      setMapBusy(true);
+      try {
+        const place = await findLocation({ address: trimmed });
+        set("address", place.address);
+        set("lat", place.latitude);
+        set("lng", place.longitude);
+      } catch {
+        // Keep manually entered store address even if geocoding is unavailable.
+      } finally {
+        setMapBusy(false);
+      }
+    }
+    toast.success("Store address saved");
+  }
   return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}<div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Food certification"][step - 1]}</h1></div>
     {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
       <Field label="Business name">
@@ -2751,7 +2806,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
         {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
       </Field>
-      <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+      <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveStoreAddress()} disabled={mapBusy} className="rounded-xl bg-[#155F65]"><Check />Save address</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
     {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided. You can set a schedule later.</p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
     {step === 4 && <ComplianceStep fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} termsAccepted={termsAccepted} setTermsAccepted={setTermsAccepted} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
     <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={submit} disabled={busy || !termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div></div>;
@@ -3070,7 +3125,34 @@ function Marketplace({
   }
   function detectLocation() { if (!navigator.geolocation) return toast.error("Location is unavailable in this browser"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; setDraftCoords(point); setDraftAddress(`GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add flat/street details`); try { const place = await findLocation(point); setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); toast.success(`Actual GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still shown.` : "The exact GPS pin is shown; add street details."); } finally { setLocating(false); } }, (error) => { setLocating(false); toast.error(error.code === 1 ? "Allow precise location for localhost in Chrome, then try again" : "GPS could not get a fresh position. Search your complete address instead."); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function findTypedLocation() { if (!draftAddress.trim()) return toast.error("Enter your complete address first."); setMapBusy(true); try { const place = await findLocation({ address: draftAddress }); setDraftAddress(place.address); setDraftCoords({ lat: place.latitude, lng: place.longitude }); toast.success("Address located on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
-  async function saveLocation() { if (!draftAddress.trim()) return toast.error("Enter your complete address first."); if (!Number.isFinite(draftCoords.lat) || !Number.isFinite(draftCoords.lng)) return toast.error("Detect GPS or find the typed address before saving"); try { if (session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) await saveLiveCustomerLocation({ userId: session.userId, address: draftAddress, latitude: draftCoords.lat!, longitude: draftCoords.lng! }); setState((current) => ({ ...current, customers: current.customers.map((item) => item.email === session.email ? { ...item, address: draftAddress, latitude: draftCoords.lat, longitude: draftCoords.lng } : item) })); setLocationOpen(false); toast.success("Delivery location and service pin updated"); } catch (error) { toast.error(errorMessage(error, "Location could not be saved")); } }
+  async function saveLocation() {
+    if (!draftAddress.trim()) return toast.error("Enter your complete address first.");
+    let targetCoords = draftCoords;
+    if (!Number.isFinite(targetCoords.lat) || !Number.isFinite(targetCoords.lng)) {
+      try {
+        const place = await findLocation({ address: draftAddress });
+        targetCoords = { lat: place.latitude, lng: place.longitude };
+        setDraftCoords(targetCoords);
+      } catch {
+        if (Number.isFinite(profile.latitude) && Number.isFinite(profile.longitude)) {
+          targetCoords = { lat: profile.latitude, lng: profile.longitude };
+        }
+      }
+    }
+    if (!Number.isFinite(targetCoords.lat) || !Number.isFinite(targetCoords.lng)) {
+      return toast.error("Detect GPS or find the typed address before saving");
+    }
+    try {
+      if (session.userId && process.env.NEXT_PUBLIC_DEMO_MODE === "false" && isSupabaseConfigured()) {
+        await saveLiveCustomerLocation({ userId: session.userId, address: draftAddress.trim(), latitude: targetCoords.lat!, longitude: targetCoords.lng! });
+      }
+      setState((current) => ({ ...current, customers: current.customers.map((item) => item.email === session.email ? { ...item, address: draftAddress.trim(), latitude: targetCoords.lat, longitude: targetCoords.lng } : item) }));
+      setLocationOpen(false);
+      toast.success("Delivery location and service pin updated");
+    } catch (error) {
+      toast.error(errorMessage(error, "Location could not be saved"));
+    }
+  }
   function addToCart(product: Product) { return addProductToCart(state, setState, session, product); }
   function openProduct(product: Product) {
     recordTasteSignal(state, setState, session, product, "view");
@@ -3988,7 +4070,38 @@ function CartView({ session, state, setState, navigate }: { session: DemoSession
           <button type="button" aria-pressed={useNewAddress} onClick={() => setUseNewAddress(true)} className={`w-full rounded-2xl border p-4 text-left font-black ${useNewAddress ? "border-[#155F65] bg-[#EEF2F2]" : "border-stone-200 bg-white"}`}>
             <span className="flex items-center gap-2"><Plus className="size-4" /> Use a new address</span>
           </button>
-          {useNewAddress && <Field label="New delivery address"><Textarea autoFocus value={newAddress} onChange={(event) => setNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" /></Field>}
+          {useNewAddress && (
+            <div className="space-y-2">
+              <Field label="New delivery address">
+                <Textarea autoFocus value={newAddress} onChange={(event) => setNewAddress(event.target.value)} placeholder="Flat, street, landmark, area, city and PIN" className="min-h-24 rounded-xl" />
+              </Field>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const trimmed = newAddress.trim();
+                  if (!trimmed) return toast.error("Enter a delivery address first");
+                  const savedId = id("ADR");
+                  const newEntry = { id: savedId, label: "Saved address", address: trimmed, latitude: customer?.latitude, longitude: customer?.longitude, isDefault: false };
+                  setState((s) => ({
+                    ...s,
+                    customers: s.customers.map((x) =>
+                      x.email === session.email
+                        ? { ...x, addresses: [...(x.addresses || savedAddresses), newEntry] }
+                        : x
+                    ),
+                  }));
+                  setSelectedAddressId(savedId);
+                  setUseNewAddress(false);
+                  setNewAddress("");
+                  toast.success("Delivery address saved");
+                }}
+                className="rounded-xl"
+              >
+                <Check className="size-4" />Save address
+              </Button>
+            </div>
+          )}
           <div className="rounded-2xl bg-stone-50 p-3.5 text-xs space-y-1.5 border border-stone-200">
             <div className="flex justify-between text-stone-600">
               <span>Item Subtotal:</span>
@@ -4530,6 +4643,7 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
   const [instructions, setInstructions] = useState(profile.dislikes || "");
   const [coords, setCoords] = useState({ lat: profile.latitude, lng: profile.longitude });
   const [saving, setSaving] = useState(false);
+  const [mapBusy, setMapBusy] = useState(false);
   const [clearingMemory, setClearingMemory] = useState(false);
   const [profileHouseholdError, setProfileHouseholdError] = useState("");
 
@@ -4605,6 +4719,64 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
       () => toast.error("Allow precise location in your browser"),
       { enableHighAccuracy: true, maximumAge: 0 }
     );
+  }
+
+  async function findTypedAddress() {
+    if (!address.trim()) return toast.error("Enter your complete address first.");
+    setMapBusy(true);
+    try {
+      const place = await findLocation({ address });
+      setAddress(place.address);
+      setCoords({ lat: place.latitude, lng: place.longitude });
+      toast.success("Address located on the map");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address was not found"));
+    } finally {
+      setMapBusy(false);
+    }
+  }
+
+  async function saveAddressOnly() {
+    const trimmed = address.trim();
+    if (!trimmed) return toast.error("Enter your delivery address first.");
+    setSaving(true);
+    let nextCoords = coords;
+    if (!Number.isFinite(nextCoords.lat) || !Number.isFinite(nextCoords.lng)) {
+      try {
+        const place = await findLocation({ address: trimmed });
+        nextCoords = { lat: place.latitude, lng: place.longitude };
+        setCoords(nextCoords);
+      } catch {
+        // Keep manually entered address even if geocoding is unavailable.
+      }
+    }
+    const next = {
+      ...profile,
+      phone,
+      address: trimmed,
+      latitude: nextCoords.lat,
+      longitude: nextCoords.lng,
+      addresses: [
+        { id: profile.addresses?.[0]?.id || id("ADR"), label: "Home", address: trimmed, latitude: nextCoords.lat, longitude: nextCoords.lng, phone, isDefault: true },
+        ...(profile.addresses || []).filter((x) => !x.isDefault),
+      ],
+    };
+    try {
+      if (session.userId && isLiveSupabaseMode() && Number.isFinite(nextCoords.lat) && Number.isFinite(nextCoords.lng)) {
+        await saveLiveCustomerLocation({
+          userId: session.userId,
+          address: trimmed,
+          latitude: nextCoords.lat!,
+          longitude: nextCoords.lng!,
+        });
+      }
+      setState((s) => ({ ...s, customers: s.customers.map((x) => (x.email === session.email ? next : x)) }));
+      toast.success("Delivery address saved");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address could not be saved"));
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function save() {
@@ -4728,9 +4900,14 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
               setCoords({ lat: place.latitude, lng: place.longitude });
             }}
           />
-          <Button variant="outline" onClick={detect}>
-            <LocateFixed />Use actual location
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={detect}>
+              <LocateFixed />Use actual location
+            </Button>
+            <Button type="button" variant="outline" onClick={() => void findTypedAddress()} disabled={mapBusy}>
+              <Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Searching…" : "Find typed address"}
+            </Button>
+          </div>
           <MapPreview
             lat={coords.lat}
             lng={coords.lng}
@@ -4747,6 +4924,9 @@ function CustomerProfileV4({ session, state, setState }: { session: DemoSession;
               }
             }}
           />
+          <Button type="button" onClick={() => void saveAddressOnly()} disabled={saving} className="w-full bg-[#155F65]">
+            <Check />{saving ? "Saving…" : "Save address"}
+          </Button>
           <div className="space-y-2">
             {(profile.addresses || []).filter((x) => !x.isDefault).map((item) => (
               <div key={item.id} className="rounded-2xl bg-[#EEF2F2] p-3 text-sm">
@@ -7526,6 +7706,7 @@ function DeliverySlotsSection({
   const [isActive, setIsActive] = useState(true);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [mapBusy, setMapBusy] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
 
   function handleOpenAdd() {
@@ -9156,7 +9337,7 @@ function DeliverySlotsSection({
       finally { setImageBusy(false); }
     }
 
-    async function save() {
+  async function save() {
       if (!name.trim()) return toast.error("Enter the product display name");
       if (name.trim().length > 60) return toast.error("Product name must be within 60 characters");
       if (isLiveSupabaseMode()) {
