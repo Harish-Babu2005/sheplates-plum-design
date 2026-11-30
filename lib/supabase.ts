@@ -277,7 +277,7 @@ export async function liveSignUp(input: {
         full_name: input.name.trim(),
         role: input.role,
       },
-      emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}`,
+      emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}${input.role === "vendor" ? "&verified=1" : ""}`,
     },
   });
 

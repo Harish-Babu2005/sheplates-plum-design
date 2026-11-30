@@ -121,6 +121,9 @@ import { VendorPeopleFollowers } from "@/components/vendor/people-followers";
 import { LiveCustomerRfqs, LiveRfqDesk, LiveVendorRfqs } from "@/components/rfq/live-rfq";
 import { publishRequirement } from "@/lib/rfq";
 import { readRequirementFile } from "@/lib/requirement-import";
+import { VendorPlanAndPaymentFlow } from "@/components/vendor-onboarding-flow";
+import { VendorAgreementSection } from "@/components/vendor-agreement-modal";
+import { phoneFieldProblem } from "@/lib/vendor-compliance";
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
@@ -2705,6 +2708,8 @@ function OrderDetail({ label, value }: { label: string; value: React.ReactNode }
 
 function VendorOnboarding({ session, setState, onLogout, operationsCreated = false, close }: { session: DemoSession; setState: React.Dispatch<React.SetStateAction<V3State>>; onLogout?: () => void; operationsCreated?: boolean; close?: () => void }) {
   const [step, setStep] = useState(1), [locating, setLocating] = useState(false), [mapBusy, setMapBusy] = useState(false), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"details" | "plan_and_pay">("details");
+  const [savedDraftPlan, setSavedDraftPlan] = useState<"taster" | "crave" | "thrive" | "crown" | null>(null);
   const [docFields, setDocFields] = useState<ComplianceFields>(EMPTY_COMPLIANCE_FIELDS);
   const [docFiles, setDocFiles] = useState<Partial<Record<OptionalComplianceKey, File | null>>>({});
   const firstVendorAccount = demoAccounts.find((account) => account.role === "vendor")!;
@@ -2715,7 +2720,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   const businessNameRef = useRef<HTMLInputElement>(null), otherCategoryRef = useRef<HTMLInputElement>(null), addressRef = useRef<HTMLTextAreaElement>(null), fssaiRef = useRef<HTMLInputElement>(null), expiryRef = useRef<HTMLInputElement>(null);
   const [businessNameError, setBusinessNameError] = useState(""), [addressError, setAddressError] = useState(""), [fssaiError, setFssaiError] = useState(""), [expiryError, setExpiryError] = useState(""), [certificateError, setCertificateError] = useState("");
   function set<K extends keyof typeof form>(key: K, value: typeof form[K]) { setForm((f) => ({ ...f, [key]: value })); }
-  async function submit() {
+  async function submit(selectedPlanCode?: "taster" | "crave" | "thrive" | "crown") {
     const focus = (ref?: { current: HTMLElement | null } | null, id?: string) => setTimeout(() => (ref?.current || (id ? document.getElementById(id) : null))?.focus(), 50);
     if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your business name."); focus(businessNameRef, "vendor-business-name-input"); return toast.error("Please enter your business name in Step 1."); }
     if (form.category === "Other" && !otherCategory.trim()) { setStep(1); focus(otherCategoryRef, "vendor-other-category-input"); return toast.error("Enter your business category"); }
@@ -2748,7 +2753,8 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         { documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)", documentNumber: form.fssai, fileName: certFile.name, fileSize: certFile.size, expiryDate: form.expiry, verificationStatus: "submitted" },
         ...extraDocuments.map((doc) => ({ documentType: doc.documentType, title: doc.title, documentNumber: doc.documentNumber, fileName: doc.file.name, fileSize: doc.file.size, metadata: doc.metadata, verificationStatus: "submitted" })),
       ];
-      const vendor: Vendor = { id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor", phone: form.phone, bio: form.bio, businessName: form.businessName, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry, verification: "Submitted", operational: "Inactive", plan: "Crave", termsAccepted: true, termsVersion: VENDOR_TERMS_VERSION, termsAcceptedAt: new Date().toISOString(), termsDocumentReference: VENDOR_TERMS_PDF, documents };
+      const resolvedPlanName = selectedPlanCode === "taster" ? "Taster" : selectedPlanCode === "thrive" ? "Thrive" : selectedPlanCode === "crown" ? "Crown" : "Crave";
+      const vendor: Vendor = { id: vendorId, ownerEmail: form.ownerEmail, ownerName: form.ownerName, ownerRole: form.ownerRole || "Proprietor", phone: form.phone, bio: form.bio, businessName: form.businessName, category, address: form.address, latitude: lat, longitude: lng, radiusKm: form.radius, delivery, pickup, openToday: false, fssaiNumber: form.fssai, certificateName: certFile.name, expiryDate: form.expiry, verification: "Submitted", operational: "Inactive", plan: resolvedPlanName, termsAccepted: true, termsVersion: VENDOR_TERMS_VERSION, termsAcceptedAt: new Date().toISOString(), termsDocumentReference: VENDOR_TERMS_PDF, documents };
       setState((s) => ({ ...s, vendors: [vendor, ...s.vendors.filter((v) => v.ownerEmail !== vendor.ownerEmail)], notifications: [notice(form.ownerEmail, "vendor", "Application submitted", "Operations will verify your certificate and business details."), ...s.notifications], audit: [audit(session, operationsCreated ? "Operations onboarded vendor" : "Submitted vendor application", form.businessName), ...s.audit] }));
       toast.success("Vendor application sent to Operations");
       if (operationsCreated && invite) {
@@ -2760,12 +2766,78 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
   }
+  async function persistOnboardingDraft(nextStep: number, finalize = false) {
+    if (operationsCreated || !isLiveSupabaseMode()) return;
+    const token = await getAccessToken();
+    if (!token) return;
+    const category = form.category === "Other" ? otherCategory.trim() : form.category;
+    const res = await fetch("/api/vendor/onboarding-flow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        action: "save_details",
+        currentStep: nextStep,
+        finalize,
+        details: {
+          businessName: form.businessName,
+          category,
+          ownerName: form.ownerName,
+          ownerRole: form.ownerRole || "Proprietor",
+          phone: form.phone,
+          email: form.ownerEmail,
+          address: form.address,
+          latitude: form.lat,
+          longitude: form.lng,
+          radiusKm: form.radius,
+          delivery: form.delivery,
+          pickup: form.pickup,
+          fssaiNumber: form.fssai,
+          fssaiExpiry: form.expiry,
+          certificateName: file?.name || "",
+          bio: form.bio,
+        },
+      }),
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(json.error || "Could not save onboarding details.");
+    }
+  }
+  async function continueToPlanAndPay() {
+    if (!form.businessName.trim()) { setStep(1); setBusinessNameError("Please enter your business name."); return toast.error("Please enter your business name in Step 1."); }
+    const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
+    if (phoneErr) { setStep(1); return toast.error(phoneErr); }
+    if (!form.address.trim()) { setStep(2); setAddressError("Please enter the store address."); return toast.error("Please enter your store address in Step 2."); }
+    if (!form.delivery && !form.pickup) { setStep(3); return toast.error("Enable delivery or pickup."); }
+    const fssaiErr = fssaiFieldProblem(form.fssai, true);
+    if (fssaiErr) { setStep(4); setFssaiError(fssaiErr); return toast.error(fssaiErr); }
+    if (!form.expiry) { setStep(4); setExpiryError("Please choose the FSSAI certificate expiry date."); return toast.error("Please choose the FSSAI certificate expiry date in Step 4."); }
+    const certFile = file || Object.values(docFiles).find((f): f is File => Boolean(f));
+    if (!certFile) { setStep(4); setCertificateError("Please upload your Food Safety Certificate (FSSAI) PDF."); return toast.error("Please upload your Food Safety Certificate (FSSAI) PDF."); }
+    const certificateProblem = pdfProblem(certFile, "The Food Safety Certificate");
+    if (certificateProblem) { setStep(4); setCertificateError(certificateProblem); return toast.error(certificateProblem); }
+    setBusy(true);
+    try {
+      await persistOnboardingDraft(4, true);
+      setPhase("plan_and_pay");
+    } catch (err) {
+      toast.error(errorMessage(err, "Please complete your business details first."));
+    } finally {
+      setBusy(false);
+    }
+  }
   function continueOnboarding() {
     if (step === 1 && !form.businessName.trim()) { setBusinessNameError("Please enter your business name."); businessNameRef.current?.focus(); return toast.error("Please enter your business name"); }
+    if (step === 1 && !operationsCreated) {
+      const phoneErr = phoneFieldProblem(form.phone, "contact phone number", true);
+      if (phoneErr) return toast.error(phoneErr);
+    }
     if (step === 1 && form.category === "Other" && !otherCategory.trim()) { otherCategoryRef.current?.focus(); return toast.error("Enter your business category"); }
     if (step === 2 && !form.address.trim()) { setAddressError("Please enter the store address."); addressRef.current?.focus(); return toast.error("Please enter the store address"); }
     if (step === 3 && !form.delivery && !form.pickup) return toast.error("Enable delivery or pickup.");
-    setStep((current) => current + 1);
+    const nextStep = step + 1;
+    void persistOnboardingDraft(nextStep, false).catch(() => null);
+    setStep(nextStep);
   }
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
@@ -2809,7 +2881,38 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={() => void saveStoreAddress()} disabled={mapBusy} className="rounded-xl bg-[#155F65]"><Check />Save address</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
     {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided. You can set a schedule later.</p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
     {step === 4 && <ComplianceStep fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} termsAccepted={termsAccepted} setTermsAccepted={setTermsAccepted} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
-    <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : <Button onClick={submit} disabled={busy || !termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div></div>;
+    <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div>
+    {!operationsCreated && phase === "plan_and_pay" && (
+      <div className="mx-auto mt-6 max-w-6xl surface-card rounded-[34px] p-6 shadow-xl sm:p-8">
+        <VendorPlanAndPaymentFlow
+          details={{
+            businessName: form.businessName,
+            category: form.category === "Other" ? otherCategory.trim() : form.category,
+            ownerName: form.ownerName,
+            ownerRole: form.ownerRole || "Proprietor",
+            phone: form.phone,
+            email: form.ownerEmail,
+            address: form.address,
+            latitude: form.lat,
+            longitude: form.lng,
+            radiusKm: form.radius,
+            delivery: form.delivery,
+            pickup: form.pickup,
+            fssaiNumber: form.fssai,
+            fssaiExpiry: form.expiry,
+            certificateName: file?.name || "",
+            bio: form.bio,
+          }}
+          initialPlanCode={savedDraftPlan}
+          onBackToDetails={() => setPhase("details")}
+          onComplete={(res) => {
+            setSavedDraftPlan(res.planCode);
+            void submit(res.planCode);
+          }}
+        />
+      </div>
+    )}
+    </div>;
 }
 
 /** The map libraries need the browser, so the small location map is loaded only there. */
@@ -8493,6 +8596,7 @@ function DeliverySlotsSection({
     const [profileEditOpen, setProfileEditOpen] = useState(false);
     const [downgradeConfirmOpen, setDowngradeConfirmOpen] = useState(false);
     const [downgradeTarget, setDowngradeTarget] = useState<Vendor["plan"] | null>(null);
+    const [planAgreementTarget, setPlanAgreementTarget] = useState<{ plan: Vendor["plan"]; mode: "upgrade" | "downgrade" } | null>(null);
 
     const planRank: Record<Vendor["plan"], number> = {
       Taster: 0,
@@ -8508,7 +8612,7 @@ function DeliverySlotsSection({
         setDowngradeConfirmOpen(true);
         return;
       }
-      void upgradePlan(newPlan);
+      setPlanAgreementTarget({ plan: newPlan, mode: "upgrade" });
     }
 
     function confirmDowngrade() {
@@ -8516,20 +8620,79 @@ function DeliverySlotsSection({
       const target = downgradeTarget;
       setDowngradeConfirmOpen(false);
       setDowngradeTarget(null);
-      const effectiveDate = getNextMonthFirstIst();
-      setState((s) => ({
-        ...s,
-        vendors: s.vendors.map((x) => x.id === vendor.id ? {
-          ...x,
-          scheduledPlanChange: {
-            nextPlan: target,
-            effectiveDate,
-            requestedAt: new Date().toISOString(),
-          },
-        } : x),
-        audit: [audit(session, "Scheduled plan downgrade", `${vendor.businessName} scheduled plan change to ${target} effective ${effectiveDate} by ${session.name} (${session.email})`), ...s.audit],
-      }));
-      toast.success(`You can enjoy all ${vendor.plan} features until ${formatIstEffectiveDate(effectiveDate)}. Your plan will change to ${target} on ${formatIstEffectiveDate(effectiveDate)}.`);
+      setPlanAgreementTarget({ plan: target, mode: "downgrade" });
+    }
+
+    async function finalizePlanChangeAfterAgreement(target: Vendor["plan"], mode: "upgrade" | "downgrade") {
+      if (mode === "downgrade") {
+        const effectiveDate = getNextMonthFirstIst();
+        if (isLiveSupabaseMode()) {
+          const token = await getAccessToken();
+          const res = await fetch("/api/vendor/onboarding-flow", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify({
+              action: "schedule_downgrade",
+              vendorId: vendor.id,
+              oldPlanCode: vendor.plan.toLowerCase(),
+              newPlanCode: target.toLowerCase(),
+            }),
+          });
+          if (!res.ok) {
+            const json = (await res.json().catch(() => ({}))) as { error?: string };
+            throw new Error(json.error || "Could not schedule downgrade.");
+          }
+        }
+        setState((s) => ({
+          ...s,
+          vendors: s.vendors.map((x) => x.id === vendor.id ? {
+            ...x,
+            scheduledPlanChange: {
+              nextPlan: target,
+              effectiveDate,
+              requestedAt: new Date().toISOString(),
+            },
+          } : x),
+          audit: [audit(session, "Scheduled plan downgrade", `${vendor.businessName} scheduled plan change to ${target} effective ${effectiveDate} by ${session.name} (${session.email})`), ...s.audit],
+        }));
+        setPlanAgreementTarget(null);
+        toast.success(`You can enjoy all ${vendor.plan} features until ${formatIstEffectiveDate(effectiveDate)}. Your plan will change to ${target} on ${formatIstEffectiveDate(effectiveDate)}.`);
+        return;
+      }
+
+      if (isLiveSupabaseMode()) {
+        const token = await getAccessToken();
+        const orderRes = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({
+            action: "create_payment_order",
+            planCode: target.toLowerCase(),
+            previousPlanCode: vendor.plan.toLowerCase(),
+            changeType: "upgrade",
+          }),
+        });
+        const orderJson = (await orderRes.json().catch(() => ({}))) as { razorpayOrderId?: string; error?: string };
+        if (!orderRes.ok || !orderJson.razorpayOrderId) {
+          throw new Error(orderJson.error || "Could not start upgrade payment.");
+        }
+        const verifyRes = await fetch("/api/vendor/onboarding-flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({
+            action: "verify_payment",
+            razorpay_order_id: orderJson.razorpayOrderId,
+            razorpay_payment_id: `pay_upg_${Date.now()}`,
+            razorpay_signature: "",
+          }),
+        });
+        if (!verifyRes.ok) {
+          const verifyJson = (await verifyRes.json().catch(() => ({}))) as { error?: string };
+          throw new Error(verifyJson.error || "Upgrade payment verification failed.");
+        }
+      }
+      setPlanAgreementTarget(null);
+      await upgradePlan(target);
     }
 
     async function upgradePlan(newPlan: Vendor["plan"]) {
@@ -8685,7 +8848,7 @@ function DeliverySlotsSection({
       (certificateFile || fileName.trim())
     );
     return <div className="space-y-6"><Heading eyebrow="TRUST & COMPLIANCE" title="Vendor verification" body="Review your certification details at any time. If information changes, edit and resubmit it for Operations review." action={<div className="flex flex-wrap items-center gap-2">{onOpenVendorProfile && <Button variant="outline" onClick={onOpenVendorProfile} className="rounded-xl font-bold"><Eye className="size-4 text-[#155F65]" />Preview Public Store</Button>}<Button variant="outline" onClick={() => setProfileEditOpen(true)} className="rounded-xl font-bold"><Building2 className="size-4 text-[#155F65]" />Edit Store Profile</Button><Button variant="outline" onClick={() => setEditing((v) => !v)} className="rounded-xl"><Pencil className="size-4" />{editing ? "Close editor" : "Edit certification"}</Button></div>} />
-      <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onViewTerms={() => setTermsViewOpen(true)} onSigned={() => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, termsVersion: "1.0", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement and Terms online", vendor.businessName), ...s.audit] }))} />
+      <AgreementPanel vendor={{ id: vendor.id, businessName: vendor.businessName, ownerName: vendor.ownerName, ownerRole: vendor.ownerRole, category: vendor.category, address: vendor.address, phone: vendor.phone, ownerEmail: vendor.ownerEmail || session.email, plan: vendor.plan, fssaiNumber: vendor.fssaiNumber, expiryDate: vendor.expiryDate, termsAccepted: vendor.termsAccepted }} live={isLiveSupabaseMode()} onViewTerms={() => setTermsViewOpen(true)} onSigned={() => setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, termsAccepted: true, termsVersion: "1.0", termsAcceptedAt: new Date().toISOString() } : x), audit: [audit(session, "Signed the Partnership Agreement and Terms online", vendor.businessName), ...s.audit] }))} />
       <TermsViewerDialog open={termsViewOpen} onClose={() => setTermsViewOpen(false)} onAccept={vendor.termsAccepted === false ? () => { setTermsViewOpen(false); setSignOpen(true); } : undefined} />
       <div className="surface-card rounded-[28px] p-6"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex items-start gap-4"><div className="grid size-12 place-items-center rounded-2xl bg-[#EAF4F2] text-[#155F65]"><FileCheck2 /></div><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-black text-lg">{vendor.businessName}</h3><span className="rounded-full bg-[#EAF4F2] border border-[#C5E3E4] px-2.5 py-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerName || "Representative"} ({vendor.ownerRole || "Proprietor"})</span><span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-600">{vendor.category}</span></div><p className="text-sm text-stone-500 mt-1">{vendor.address} · {vendor.radiusKm} km radius</p>{vendor.phone && <p className="text-xs text-stone-600 mt-0.5">📞 {vendor.phone}</p>}{vendor.bio && <p className="text-xs text-stone-500 italic mt-1 max-w-xl">&ldquo;{vendor.bio}&rdquo;</p>}</div></div><div className="flex flex-wrap items-center gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setProfileEditOpen(true)} className="rounded-xl text-xs font-bold"><Pencil className="size-3.5 mr-1 text-[#155F65]" />Edit Profile</Button><Status>{vendor.verification}</Status><Status className="border-stone-200 bg-stone-50 text-stone-700 font-bold">{vendor.plan} plan</Status></div></div>
         {editing ? <div className="mt-6 grid gap-4 sm:grid-cols-2"><Field label="Certification / licence number"><input value={certificate} maxLength={14} inputMode="numeric" placeholder="14-digit FSSAI licence number" onChange={(e) => { setCertificate(e.target.value); if (certError) setCertError(""); }} onBlur={() => setCertError(fssaiFieldProblem(certificate, true) || "")} className={`${inputClass} ${certError ? "border-[#b42332]" : ""}`} />{certError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{certError}</p>}</Field><Field label="Expiry date"><input type="date" min={new Date().toISOString().slice(0, 10)} value={expiry} onChange={(e) => { const val = e.target.value; setExpiry(val); if (expiryError) setExpiryError(""); }} onBlur={() => { const today = new Date().toISOString().slice(0, 10); if (!expiry) setExpiryError("Please choose the FSSAI certificate expiry date."); else if (expiry < today) setExpiryError("Expiry date cannot be in the past."); else setExpiryError(""); }} className={`${inputClass} ${expiryError ? "border-[#b42332]" : ""}`} />{expiryError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{expiryError}</p>}</Field><Field label="Certificate file"><label className={`flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold ${fileError ? "border-[#b42332]" : ""}`}><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={async (e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = await validatePdfDocument(next, "The Food Safety Certificate"); if (problem) { setFileError(problem); toast.error(problem); e.target.value = ""; return; } setFileError(""); setCertificateFile(next); setFileName(next.name); }} /><Upload className="mr-2 size-4" />{fileName || "Choose file"}</label>{fileError && <p className="mt-1.5 text-xs font-semibold text-[#b42332]">{fileError}</p>}</Field><div className="flex items-end gap-2"><Button onClick={() => void save(false)} variant="outline" className="h-11 rounded-xl">Save only</Button><Button onClick={() => void save(true)} disabled={!canResubmit} className="h-11 rounded-xl bg-[#155F65]">Resubmit for review</Button></div></div> : <div className="mt-6 grid gap-3 sm:grid-cols-3"><Review label="Certificate" value={vendor.fssaiNumber || "Not added"} /><Review label="Uploaded file" value={vendor.certificateName || "Not added"} /><Review label="Expires" value={vendor.expiryDate || "Not set"} /><Review label="Representative" value={`${vendor.ownerName || "—"} (${vendor.ownerRole || "Proprietor"})`} /><Review label="Current plan" value={`${vendor.plan} plan`} /><Review label="Terms & Conditions" value={vendor.termsAccepted ? `Accepted (v${vendor.termsVersion || "1.0"})` : "Not accepted"} /><div className="sm:col-span-3"><Button type="button" variant="outline" size="sm" onClick={() => setTermsViewOpen(true)} className="rounded-xl"><FileText className="size-4" />View Terms &amp; Conditions</Button></div></div>}
@@ -8804,6 +8967,45 @@ function DeliverySlotsSection({
               Confirm
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(planAgreementTarget)} onOpenChange={(o) => !o && setPlanAgreementTarget(null)}>
+        <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-black">
+              {planAgreementTarget?.mode === "upgrade" ? `Upgrade to ${planAgreementTarget.plan}` : `Downgrade to ${planAgreementTarget?.plan}`} — Agreement
+            </DialogTitle>
+            <DialogDescription>
+              Review and agree to the updated Vendor Partnership Agreement for the {planAgreementTarget?.plan} plan before continuing.
+            </DialogDescription>
+          </DialogHeader>
+          {planAgreementTarget && (
+            <VendorAgreementSection
+              isPlanChange
+              details={{
+                businessName: vendor.businessName,
+                category: vendor.category,
+                ownerName: vendor.ownerName,
+                ownerRole: vendor.ownerRole || "Proprietor",
+                phone: vendor.phone || "",
+                email: vendor.ownerEmail,
+                address: vendor.address,
+                latitude: vendor.latitude,
+                longitude: vendor.longitude,
+                radiusKm: vendor.radiusKm,
+                delivery: vendor.delivery,
+                pickup: vendor.pickup,
+                fssaiNumber: vendor.fssaiNumber,
+                fssaiExpiry: vendor.expiryDate,
+              }}
+              planCode={planAgreementTarget.plan.toLowerCase()}
+              onAgreed={() => {
+                void finalizePlanChangeAfterAgreement(planAgreementTarget.plan, planAgreementTarget.mode).catch((err) => {
+                  toast.error(errorMessage(err, "Plan change could not be completed."));
+                });
+              }}
+            />
+          )}
         </DialogContent>
       </Dialog>
     </div>;

@@ -12,9 +12,51 @@ import { errorMessage } from "@/lib/error-message";
 import { getAccessToken } from "@/lib/supabase";
 import { AGREEMENT_DOCUMENTS, CONSENT_TEXT } from "@/lib/agreements";
 import { STATE_LABEL, UPLOAD_MAX_BYTES, type DocState } from "@/lib/agreement-status";
+import { calculatePlanBilling } from "@/lib/vendor-onboarding-config";
+
+export type VendorAgreementDetails = {
+  id: string;
+  businessName: string;
+  ownerName?: string;
+  ownerRole?: string;
+  category?: string;
+  address?: string;
+  phone?: string;
+  ownerEmail?: string;
+  plan?: string;
+  fssaiNumber?: string;
+  expiryDate?: string;
+  termsAccepted?: boolean;
+};
+
+function fillPartnershipAgreementText(rawText: string, v?: VendorAgreementDetails): string {
+  if (!v) return rawText;
+  const today = new Date().toISOString().slice(0, 10);
+  const billing = calculatePlanBilling(v.plan || "Crave");
+  const vendorName = (v.ownerName || "").trim() || "—";
+  const businessName = (v.businessName || "").trim() || "—";
+  const category = (v.category || "").trim() || "—";
+  const address = (v.address || "").trim() || "—";
+  const phone = (v.phone || "").trim() || "—";
+  const email = (v.ownerEmail || "").trim() || "—";
+
+  return rawText
+    .replace(/entered into on _{3,}/i, `entered into on ${today}`)
+    .replace(/Vendor Name:\s*_{3,}/gi, `Vendor Name: ${vendorName}`)
+    .replace(/Business Name:\s*_{3,}/gi, `Business Name: ${businessName}`)
+    .replace(/Vendor Category:\s*_{3,}/gi, `Vendor Category: ${category}`)
+    .replace(/Business Address:\s*_{3,}/gi, `Business Address: ${address}`)
+    .replace(/Phone:\s*_{3,}/gi, `Phone: ${phone}`)
+    .replace(/Email:\s*_{3,}/gi, `Email: ${email}`)
+    .replace(/Selected [Ss]ubscription plan:\s*_{3,}/g, `Selected Subscription plan: ${billing.planName}`)
+    .replace(/Platform commission:\s*_{3,}%/g, `Platform commission: ${billing.commissionPercent}%`)
+    .replace(/Subscription fee:\s*₹_{3,}\s*per\s*_{3,}/g, `Subscription fee: ₹${billing.baseInr} + ${billing.gstPercent}% GST per month`)
+    .replace(/Signature:\s*_{3,}/gi, `Signature: ${vendorName}`)
+    .replace(/Date:\s*_{3,}/gi, `Date: ${today}`);
+}
 
 export type SigningTab = "online" | "manual";
-type Props = { open: boolean; initialTab?: SigningTab; onChanged?: () => void; onClose: () => void; vendorId: string; vendorName: string; defaultName?: string; defaultRole?: string; live: boolean; onSigned: () => void };
+type Props = { open: boolean; initialTab?: SigningTab; onChanged?: () => void; onClose: () => void; vendorId: string; vendorName: string; defaultName?: string; defaultRole?: string; vendorDetails?: VendorAgreementDetails; live: boolean; onSigned: () => void };
 const input = "h-11 w-full rounded-2xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
 
 async function call(method: "GET" | "POST", query: string, body?: unknown) {
@@ -52,7 +94,7 @@ export function SignaturePad({ onChange }: { onChange: (png: string | null) => v
 /** Mounted only while open, so every opening starts clean with the vendor's own name filled in. */
 export function AgreementSigningDialog(props: Props) { return props.open ? <SigningForm {...props} /> : null; }
 
-function SigningForm({ onClose, initialTab = "online", onChanged, vendorId, vendorName, defaultName = "", defaultRole = "Proprietor", live, onSigned }: Props) {
+function SigningForm({ onClose, initialTab = "online", onChanged, vendorId, vendorName, defaultName = "", defaultRole = "Proprietor", vendorDetails, live, onSigned }: Props) {
   const [tab, setTab] = useState<SigningTab>(initialTab);
 const [opened, setOpened] = useState<string[]>([]);
 const [preview, setPreview] = useState<string | null>(null);
@@ -139,7 +181,9 @@ useEffect(() => {
     </p>
 
     <div className="whitespace-pre-wrap break-words">
-      {documentText[d.id] || "Loading document..."}
+      {d.id === "partnership_agreement" && documentText[d.id]
+        ? fillPartnershipAgreementText(documentText[d.id], vendorDetails)
+        : documentText[d.id] || "Loading document..."}
     </div>
   </div>
 )}</li>)}</ul>
@@ -206,7 +250,7 @@ function ManualUpload({ vendorId, live, onChanged }: { vendorId: string; live: b
 }
 
 /** The agreement card on the vendor's Verification page: what is signed, what is waiting, and the two ways to sign. */
-export function AgreementPanel({ vendor, live, onViewTerms, onSigned }: { vendor: { id: string; businessName: string; ownerName?: string; ownerRole?: string; termsAccepted?: boolean }; live: boolean; onViewTerms: () => void; onSigned: () => void }) {
+export function AgreementPanel({ vendor, live, onViewTerms, onSigned }: { vendor: VendorAgreementDetails; live: boolean; onViewTerms: () => void; onSigned: () => void }) {
   const [docs, setDocs] = useState<DocView[] | null>(null), [open, setOpen] = useState<SigningTab | null>(null), [signedHere, setSignedHere] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
@@ -218,7 +262,7 @@ export function AgreementPanel({ vendor, live, onViewTerms, onSigned }: { vendor
   }, [live, vendor.id, tick]);
   const complete = live ? Boolean(docs && docs.length > 0 && docs.every((d) => d.state === "signed_online" || d.state === "upload_accepted")) : vendor.termsAccepted !== false || signedHere;
   const loading = live && docs === null;
-  const dialog = <AgreementSigningDialog open={open !== null} initialTab={open || "online"} vendorId={vendor.id} vendorName={vendor.businessName} defaultName={vendor.ownerName} defaultRole={vendor.ownerRole || "Proprietor"} live={live} onClose={() => setOpen(null)} onChanged={() => void refresh()} onSigned={() => { setSignedHere(true); void refresh(); onSigned(); }} />;
+  const dialog = <AgreementSigningDialog open={open !== null} initialTab={open || "online"} vendorId={vendor.id} vendorName={vendor.businessName} defaultName={vendor.ownerName} defaultRole={vendor.ownerRole || "Proprietor"} vendorDetails={vendor} live={live} onClose={() => setOpen(null)} onChanged={() => void refresh()} onSigned={() => { setSignedHere(true); void refresh(); onSigned(); }} />;
   if (loading) return null;
   if (complete && !(live && docs && docs.length)) return dialog;
   if (complete) return <section aria-label="Signed agreements" className="rounded-[28px] bg-[#EAF5EC] p-5 text-[#21683b]"><h3 className="font-black">Agreements signed</h3><ul className="mt-2 space-y-1 text-sm">{(docs || []).map((d) => <li key={d.id} className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.title}</span><span>· {STATE_LABEL[d.state]}</span>{d.signedPdfUrl && <a href={d.signedPdfUrl} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}{d.upload?.url && d.state === "upload_accepted" && <a href={d.upload.url} target="_blank" rel="noreferrer" className="font-bold underline">Open signed copy</a>}</li>)}</ul>{dialog}</section>;
