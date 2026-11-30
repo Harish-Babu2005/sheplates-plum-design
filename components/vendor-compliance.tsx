@@ -11,7 +11,7 @@ import { signedVendorDocumentUrl } from "@/lib/supabase";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
   ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
-  complianceFieldProblems, fssaiFieldProblem, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocument,
+  complianceFieldProblems, fssaiFieldProblem, getComplianceDocProblems, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
 
 const fieldInput = "h-11 w-full min-w-0 rounded-xl border border-stone-200 bg-white px-3.5 text-sm outline-none focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10";
@@ -134,16 +134,159 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const select = (id: string, value: string, options: readonly string[], onChange: (value: string) => void) => <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className={fieldInput}>{options.map((option) => <option key={option} value={option}>{option}</option>)}</select>;
   const text = (id: string, value: string, onChange: (value: string) => void, placeholder: string, extra?: { maxLength?: number; inputMode?: "numeric" | "text"; ref?: React.Ref<HTMLInputElement> }) => <input id={id} ref={extra?.ref} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={extra?.maxLength} inputMode={extra?.inputMode} className={fieldInput} />;
 
-  const problems = complianceFieldProblems(p.fields);
-  const problem = (prefix: string) => problems.find((message) => message.startsWith(prefix));
+  const getDocProblems = (key: OptionalComplianceKey) =>
+    getComplianceDocProblems(key, p.fields, Boolean(p.files[key]));
+
+  const docProblems = getDocProblems(activeDocKey);
   const err = (message?: string | null) => message ? <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{message}</p> : null;
+
+  function focusFirstDocError(key: OptionalComplianceKey) {
+    setTimeout(() => {
+      let el: HTMLElement | null = null;
+      switch (key) {
+        case "pan":
+          el = document.getElementById("pan-number-input");
+          break;
+        case "government_id":
+          el = document.getElementById("govid-number-input");
+          break;
+        case "address_proof":
+          el = document.getElementById("addressproof-ref-input");
+          break;
+        case "bank_details": {
+          const probs = getDocProblems("bank_details");
+          if (probs.some((m) => m.includes("bank name"))) {
+            el = document.getElementById("bank-name-input");
+          } else if (probs.some((m) => m.includes("Bank account"))) {
+            el = document.getElementById("bank-account-input");
+          } else {
+            el = document.getElementById("bank-ifsc-input");
+          }
+          break;
+        }
+        case "business_details":
+          el = document.getElementById("business-reg-input");
+          break;
+        case "product_information":
+          el = document.getElementById("productinfo-title-input");
+          break;
+      }
+      el?.focus();
+    }, 50);
+  }
+
+  function handleSelectDoc(targetKey: OptionalComplianceKey) {
+    if (targetKey === activeDocKey) return;
+    const currentProblems = getDocProblems(activeDocKey);
+    if (currentProblems.length > 0) {
+      toast.error(`Please correct the field errors before moving to next document: ${currentProblems[0]}`);
+      focusFirstDocError(activeDocKey);
+      return;
+    }
+    setActiveDocKey(targetKey);
+  }
+
   const body: Record<OptionalComplianceKey, ReactNode> = {
-    pan: <Labelled label="PAN Number" htmlFor="pan-number-input">{text("pan-number-input", p.fields.panNumber, (v) => p.setField("panNumber", v.toUpperCase()), "ABCDE1234F", { maxLength: 10 })}{err(problem("PAN"))}</Labelled>,
-    government_id: <div className="grid gap-3 sm:grid-cols-2"><Labelled label="ID Type" htmlFor="govid-type-input">{select("govid-type-input", p.fields.govIdType, GOV_ID_TYPES, (v) => p.setField("govIdType", v))}</Labelled><Labelled label="ID Number" htmlFor="govid-number-input">{text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), "e.g. 1234 5678 9012")}</Labelled></div>,
-    address_proof: <div className="grid gap-3 sm:grid-cols-2"><Labelled label="Document Type" htmlFor="addressproof-type-input">{select("addressproof-type-input", p.fields.addressProofType, ADDRESS_PROOF_TYPES, (v) => p.setField("addressProofType", v))}</Labelled><Labelled label="Bill / Doc Ref" htmlFor="addressproof-ref-input">{text("addressproof-ref-input", p.fields.addressProofRef, (v) => p.setField("addressProofRef", v), "Optional reference #")}</Labelled></div>,
-    bank_details: <div className="grid gap-3 sm:grid-cols-2"><Labelled label="Bank Name" htmlFor="bank-name-input">{text("bank-name-input", p.fields.bankName, (v) => p.setField("bankName", v), "e.g. HDFC Bank")}</Labelled><Labelled label="Account Number" htmlFor="bank-account-input">{text("bank-account-input", p.fields.bankAccountNumber, (v) => p.setField("bankAccountNumber", v.replace(/[^\d ]/g, "")), "Bank Account Number", { inputMode: "numeric", maxLength: 22 })}{err(problem("Bank account"))}</Labelled><Labelled label="IFSC Code" htmlFor="bank-ifsc-input">{text("bank-ifsc-input", p.fields.bankIfsc, (v) => p.setField("bankIfsc", v.toUpperCase()), "e.g. HDFC0001234", { maxLength: 11 })}{err(problem("IFSC") ?? problem("Enter both"))}</Labelled></div>,
-    business_details: <div className="grid gap-3 sm:grid-cols-2"><Labelled label="Registration Type" htmlFor="business-type-input">{select("business-type-input", p.fields.businessRegType, BUSINESS_REG_TYPES, (v) => p.setField("businessRegType", v))}</Labelled><Labelled label="Reg Number / GSTIN" htmlFor="business-reg-input">{text("business-reg-input", p.fields.businessRegNumber, (v) => p.setField("businessRegNumber", v.toUpperCase()), "Registration Number")}</Labelled></div>,
-    product_information: <Labelled label="Catalogue / Menu Name" htmlFor="productinfo-title-input">{text("productinfo-title-input", p.fields.productInfoTitle, (v) => p.setField("productInfoTitle", v), "e.g. Signature Meals & Daily Specials Menu")}</Labelled>,
+    pan: (
+      <Labelled label="PAN Number" htmlFor="pan-number-input">
+        {text("pan-number-input", p.fields.panNumber, (v) => p.setField("panNumber", v.toUpperCase()), "ABCDE1234F", { maxLength: 10 })}
+        {err(docProblems.find((m) => m.includes("PAN")))}
+      </Labelled>
+    ),
+    government_id: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="ID Type" htmlFor="govid-type-input">
+          {select("govid-type-input", p.fields.govIdType, GOV_ID_TYPES, (v) => p.setField("govIdType", v))}
+        </Labelled>
+        <Labelled label="ID Number" htmlFor="govid-number-input">
+          {text("govid-number-input", p.fields.govIdNumber, (v) => p.setField("govIdNumber", v), "e.g. 1234 5678 9012")}
+          {err(docProblems.find((m) => m.includes("Aadhaar") || m.includes("Passport") || m.includes("Voter") || m.includes("Driving") || m.includes("number for the attached")))}
+        </Labelled>
+      </div>
+    ),
+    address_proof: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="Document Type" htmlFor="addressproof-type-input">
+          {select("addressproof-type-input", p.fields.addressProofType, ADDRESS_PROOF_TYPES, (v) => p.setField("addressProofType", v))}
+        </Labelled>
+        <Labelled
+          label={
+            p.fields.addressProofType === "Aadhaar Card"
+              ? "Aadhaar Number"
+              : p.fields.addressProofType === "Electricity Bill"
+              ? "Consumer / CA Number"
+              : p.fields.addressProofType === "Water Bill"
+              ? "Connection / Consumer Number"
+              : p.fields.addressProofType === "Rent Agreement"
+              ? "Agreement / Registration Ref"
+              : p.fields.addressProofType === "Property Tax Receipt"
+              ? "Assessment / Receipt Number"
+              : "Bill / Doc Ref"
+          }
+          htmlFor="addressproof-ref-input"
+        >
+          {text(
+            "addressproof-ref-input",
+            p.fields.addressProofRef,
+            (v) => {
+              if (p.fields.addressProofType === "Aadhaar Card") {
+                p.setField("addressProofRef", v.replace(/[^\d ]/g, ""));
+              } else {
+                p.setField("addressProofRef", v);
+              }
+            },
+            p.fields.addressProofType === "Aadhaar Card"
+              ? "12-digit Aadhaar number (e.g. 1234 5678 9012)"
+              : p.fields.addressProofType === "Electricity Bill"
+              ? "e.g. Consumer # 100234567"
+              : p.fields.addressProofType === "Water Bill"
+              ? "e.g. Connection # 894521"
+              : p.fields.addressProofType === "Rent Agreement"
+              ? "e.g. Agreement # 2024/789"
+              : "e.g. Tax Assessment # 45210",
+            p.fields.addressProofType === "Aadhaar Card"
+              ? { maxLength: 14, inputMode: "numeric" }
+              : { maxLength: 30 }
+          )}
+          {err(docProblems[0])}
+        </Labelled>
+      </div>
+    ),
+    bank_details: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="Bank Name" htmlFor="bank-name-input">
+          {text("bank-name-input", p.fields.bankName, (v) => p.setField("bankName", v), "e.g. HDFC Bank")}
+          {err(docProblems.find((m) => m.includes("bank name")))}
+        </Labelled>
+        <Labelled label="Account Number" htmlFor="bank-account-input">
+          {text("bank-account-input", p.fields.bankAccountNumber, (v) => p.setField("bankAccountNumber", v.replace(/[^\d ]/g, "")), "Bank Account Number", { inputMode: "numeric", maxLength: 22 })}
+          {err(docProblems.find((m) => m.includes("Bank account") || m.includes("both the bank account")))}
+        </Labelled>
+        <div className="sm:col-span-2">
+          <Labelled label="IFSC Code" htmlFor="bank-ifsc-input">
+            {text("bank-ifsc-input", p.fields.bankIfsc, (v) => p.setField("bankIfsc", v.toUpperCase()), "e.g. HDFC0001234", { maxLength: 11 })}
+            {err(docProblems.find((m) => m.includes("IFSC") || m.includes("both the bank account")))}
+          </Labelled>
+        </div>
+      </div>
+    ),
+    business_details: (
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Labelled label="Registration Type" htmlFor="business-type-input">
+          {select("business-type-input", p.fields.businessRegType, BUSINESS_REG_TYPES, (v) => p.setField("businessRegType", v))}
+        </Labelled>
+        <Labelled label="Reg Number / GSTIN" htmlFor="business-reg-input">
+          {text("business-reg-input", p.fields.businessRegNumber, (v) => p.setField("businessRegNumber", v.toUpperCase()), "Registration Number")}
+          {err(docProblems.find((m) => m.includes("GSTIN") || m.includes("business registration") || m.includes("registration number")))}
+        </Labelled>
+      </div>
+    ),
+    product_information: (
+      <Labelled label="Catalogue / Menu Name" htmlFor="productinfo-title-input">
+        {text("productinfo-title-input", p.fields.productInfoTitle, (v) => p.setField("productInfoTitle", v), "e.g. Signature Meals & Daily Specials Menu")}
+        {err(docProblems.find((m) => m.includes("catalogue") || m.includes("menu")))}
+      </Labelled>
+    ),
   };
 
   return <div className="mt-7 space-y-6">
@@ -199,14 +342,15 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 id="compliance-doc-select"
                 aria-label="Select document to upload"
                 value={activeDocKey}
-                onChange={(e) => setActiveDocKey(e.target.value as OptionalComplianceKey)}
+                onChange={(e) => handleSelectDoc(e.target.value as OptionalComplianceKey)}
                 className="h-11 w-full rounded-xl border border-stone-300 bg-white px-3.5 pr-8 text-sm font-bold text-[#202827] outline-none transition focus:border-[#155F65] focus:ring-2 focus:ring-[#155F65]/10"
               >
                 {COMPLIANCE_DOCS.map((doc) => {
                   const hasFile = Boolean(p.files[doc.key]);
+                  const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                     <option key={doc.key} value={doc.key}>
-                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Optional)"}
+                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Optional)"} {hasDocError ? "⚠️ (Errors)" : ""}
                     </option>
                   );
                 })}
@@ -218,14 +362,17 @@ export function ComplianceStep(p: ComplianceStepProps) {
             {COMPLIANCE_DOCS.map((doc) => {
               const isSelected = activeDocKey === doc.key;
               const hasFile = Boolean(p.files[doc.key]);
+              const hasDocError = getDocProblems(doc.key).length > 0;
               return (
                 <button
                   key={doc.key}
                   type="button"
-                  onClick={() => setActiveDocKey(doc.key)}
+                  onClick={() => handleSelectDoc(doc.key)}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold transition ${
                     isSelected
                       ? "bg-[#155F65] text-white shadow-sm"
+                      : hasDocError
+                      ? "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
                       : hasFile
                       ? "bg-[#EAF4F2] text-[#155F65] border border-[#C5E3E4]"
                       : "bg-white text-stone-600 border border-stone-200 hover:bg-stone-50"
@@ -233,6 +380,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                 >
                   <span>{doc.short}</span>
                   {hasFile && <Check className="size-3 text-emerald-600" />}
+                  {hasDocError && <span className="size-1.5 rounded-full bg-rose-500" />}
                 </button>
               );
             })}
@@ -291,21 +439,30 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   {prevDoc ? (
                     <button
                       type="button"
-                      onClick={() => setActiveDocKey(prevDoc.key)}
+                      onClick={() => handleSelectDoc(prevDoc.key)}
                       className="inline-flex items-center gap-1 font-bold text-stone-600 hover:text-[#155F65]"
                     >
                       <ChevronLeft className="size-3.5" /> Previous: {prevDoc.short}
                     </button>
                   ) : <span />}
-                  {nextDoc && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveDocKey(nextDoc.key)}
-                      className="inline-flex items-center gap-1 font-bold text-[#155F65] hover:underline"
-                    >
-                      Next: {nextDoc.short} <ChevronRight className="size-3.5" />
-                    </button>
-                  )}
+                  {nextDoc && (() => {
+                    const currentProblems = getDocProblems(doc.key);
+                    const isValid = currentProblems.length === 0;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectDoc(nextDoc.key)}
+                        className={`inline-flex items-center gap-1 font-bold transition ${
+                          isValid
+                            ? "text-[#155F65] hover:underline cursor-pointer"
+                            : "text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                        }`}
+                        title={isValid ? `Move to ${nextDoc.short}` : `Fix errors in ${doc.title} before moving to next document`}
+                      >
+                        Next: {nextDoc.short} <ChevronRight className="size-3.5" />
+                      </button>
+                    );
+                  })()}
                 </div>
               </article>
             );
