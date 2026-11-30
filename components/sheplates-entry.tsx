@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Toaster } from "@/components/ui/sonner";
 import { categories, categoryVisual, plans, vendors } from "@/lib/sheplates-data";
 import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
+import { passwordProblem } from "@/lib/password-rules";
 import {
   getLiveAuthSession,
   getSupabaseBrowserClient,
@@ -536,8 +537,9 @@ useEffect(() => {
         emailInputRef.current?.focus();
         return;
       }
-      if (password.length < 8) {
-        setError("Use a password with at least 8 characters.");
+      const passwordErr = passwordProblem(password);
+      if (passwordErr) {
+        setError(passwordErr);
         passwordInputRef.current?.focus();
         return;
       }
@@ -865,6 +867,7 @@ mode === "login" ? (
             }
           >
             <input ref={passwordInputRef} type="password" value={password} onChange={(event) => setPassword(event.target.value)} onFocus={revealField} autoComplete={mode === "create" ? "new-password" : "current-password"} className="entry-input" />
+            {mode === "create" && <p className="mt-1.5 text-xs text-stone-500">At least 8 characters; cannot be numbers only.</p>}
           </InputField>
           {/* Supported verification flow: autoComplete="one-time-code" */}
           {mode === "create" && audience === "customer" && <fieldset className="rounded-2xl border border-stone-200 p-4"><legend className="px-1 text-xs font-black uppercase tracking-wider text-stone-500">Account privacy</legend><p className="mb-3 text-xs leading-5 text-stone-500">Choose who can follow you. You can change this later in your profile.</p><div className="grid grid-cols-2 gap-2"><button type="button" aria-pressed={!privateAccount} onClick={() => setPrivateAccount(false)} className={`rounded-xl border p-3 text-left transition ${!privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Public</span><span className="mt-1 block text-xs text-stone-500">Customers can follow you directly.</span></button><button type="button" aria-pressed={privateAccount} onClick={() => setPrivateAccount(true)} className={`rounded-xl border p-3 text-left transition ${privateAccount ? "border-[#155F65] bg-[#EAF4F2]" : "border-stone-200"}`}><span className="block text-sm font-black">Private</span><span className="mt-1 block text-xs text-stone-500">Approve customer follow requests.</span></button></div></fieldset>}

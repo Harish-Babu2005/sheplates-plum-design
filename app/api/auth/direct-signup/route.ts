@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { passwordProblem } from "@/lib/password-rules";
 
 type DirectSignupBody = {
   name?: string;
@@ -29,8 +30,12 @@ export async function POST(request: Request) {
   const password = body.password || "";
   const role = body.role;
 
-  if (!name || !EMAIL_RE.test(email) || password.length < 8 || (role !== "customer" && role !== "vendor")) {
+  if (!name || !EMAIL_RE.test(email) || (role !== "customer" && role !== "vendor")) {
     return NextResponse.json({ error: "Enter a valid name, email and password with at least 8 characters." }, { status: 400 });
+  }
+  const passwordErr = passwordProblem(password);
+  if (passwordErr) {
+    return NextResponse.json({ error: passwordErr }, { status: 400 });
   }
 
   // Service role stays server-side. This route only permits the two public
