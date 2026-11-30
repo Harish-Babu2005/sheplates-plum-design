@@ -123,7 +123,6 @@ import { publishRequirement } from "@/lib/rfq";
 import { readRequirementFile } from "@/lib/requirement-import";
 import { VendorPlanAndPaymentFlow } from "@/components/vendor-onboarding-flow";
 import { VendorAgreementSection } from "@/components/vendor-agreement-modal";
-import { phoneFieldProblem } from "@/lib/vendor-compliance";
 import { CampaignBanner } from "@/components/customer-v2/campaigns";
 import { CampaignManager } from "@/components/admin/campaign-manager";
 import { recordCampaignEvent, useCampaignViewCounter, useCustomerCampaigns, type CampaignRecord, type LiveCampaign } from "@/lib/campaigns";
