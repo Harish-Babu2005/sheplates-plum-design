@@ -2544,6 +2544,11 @@ export const STANDARD_DIETS = [
   "Jain",
   "Low carb",
   "High protein",
+  "Diabetic",
+  "Renal Care",
+  "Pregnancy",
+  "Paleo",
+  "Keto",
 ] as const;
 
 export const STANDARD_ALLERGIES = [
