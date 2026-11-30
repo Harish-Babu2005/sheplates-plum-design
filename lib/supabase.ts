@@ -4,6 +4,7 @@ import type { Role } from "./sheplates-data";
 import { nextFoodDropWindow, normalizeDropWindow, validateFoodDropUnits, validateFoodDropEditUnits } from "./food-drops";
 import { canAddProduct, canCreateFoodDrop, getPlanLimits, extractPlanCode, getIstMidnightDate, canAccessWhatsAppLeads } from "./plans";
 import { PLAN_INCLUDED_CREDITS } from "./ai-credits-config";
+import { passwordProblem } from "./password-rules";
 
 let browserClient: SupabaseClient | null = null;
 
@@ -276,7 +277,7 @@ export async function liveSignUp(input: {
         full_name: input.name.trim(),
         role: input.role,
       },
-      emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}`,
+      emailRedirectTo: `${getAppUrl().replace(/\/$/, "")}?auth_role=${input.role}${input.role === "vendor" ? "&verified=1" : ""}`,
     },
   });
 
@@ -388,8 +389,9 @@ export async function sendPasswordResetEmail(email: string, redirectTo?: string)
 export async function updatePassword(newPassword: string) {
   const supabase = getSupabaseBrowserClient();
   if (!supabase) throw new Error("Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local to update passwords.");
-  if (!newPassword || newPassword.length < 8) {
-    throw new Error("Use a password with at least 8 characters.");
+  const passwordErr = passwordProblem(newPassword);
+  if (passwordErr) {
+    throw new Error(passwordErr);
   }
   const { data, error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) {
