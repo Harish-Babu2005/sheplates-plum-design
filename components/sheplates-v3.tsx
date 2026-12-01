@@ -10,7 +10,7 @@ import { errorMessage } from "@/lib/error-message";
 import { createPortal } from "react-dom";
 import type * as React from "react";
 import {
-  Activity, AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Bell, CalendarDays,
+  Activity, AlertTriangle, ArrowLeft, ArrowRight, BadgeCheck, Bell, CalendarDays, Camera,
   Check, ClipboardCheck, FileCheck2, HeartPulse, Info,
   IndianRupee, LayoutDashboard, ListChecks, LocateFixed, LogOut, MapPin, Menu,
   MessageSquareText, Package, Pause, Percent, Play, Plus, RefreshCcw, Search, Send, Settings,
@@ -4794,16 +4794,27 @@ function CustomerQuotationsHub({ session, state, setState, initialTab = "quotes"
 
 function RequirementsV4({ session, state, setState, onPublished }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPublished?: () => void }) {
   const [title, setTitle] = useState("Monthly household groceries"), [deliveryDate, setDeliveryDate] = useState(tomorrow()), [closingDate, setClosingDate] = useState(tomorrow()), [sourceFileName, setSourceFileName] = useState(""), [items, setItems] = useState<RequirementItem[]>([{ id: id("ITM"), name: "", quantity: 1, unit: "kg", brand: "Any" }]);
+  const [scanningPhoto, setScanningPhoto] = useState(false);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState("");
+  useEffect(() => () => { if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl); }, [photoPreviewUrl]);
   async function upload(file?: File) {
     if (!file) return;
     setSourceFileName(file.name);
+    const isPhoto = /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name) || file.type.startsWith("image/");
+    if (isPhoto) {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+      setPhotoPreviewUrl(URL.createObjectURL(file));
+      setScanningPhoto(true);
+    }
     try {
       const parsed = await readRequirementFile(file);
-      if (!parsed.length) return toast.error("No list rows were found. Upload an XLSX, CSV, PDF, or TXT file with one item per row.");
+      if (!parsed.length) return toast.error(isPhoto ? "No grocery items were detected in that photo. Try a clearer photo or add items manually." : "No list rows were found. Upload an XLSX, CSV, PDF, or TXT file with one item per row.");
       setItems(parsed.map((item) => ({ id: id("ITM"), ...item })));
-      toast.success(`${parsed.length} item(s) extracted. Review before sending.`);
+      toast.success(`${parsed.length} item(s) ${isPhoto ? "scanned from photo" : "extracted"}. Review before sending.`);
     } catch (err) {
       toast.error(errorMessage(err, `Could not read "${file.name}".`));
+    } finally {
+      setScanningPhoto(false);
     }
   }
   async function submit() {
@@ -4826,7 +4837,35 @@ function RequirementsV4({ session, state, setState, onPublished }: { session: De
     } const eligible = state.vendors.filter((v) => v.verification === "Verified" && v.operational === "Active" && v.plan === "Crown" && (!profile || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude) === null || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude)! <= v.radiusKm)); const requirement: Requirement = { id: id("RFQ"), customerEmail: session.email, title, deliveryDate, closingDate, sourceFileName, items: valid, status: "Quoting", invitedVendorIds: eligible.map((x) => x.id) }; setState((s) => ({ ...s, requirements: [requirement, ...s.requirements], notifications: [notice(session.email, "customer", "RFQ published", `${eligible.length} serviceable Crown vendor(s) were invited. Quotes close ${closingDate}.`), ...eligible.map((v) => notice(v.ownerEmail, "vendor", "New local RFQ", `${title} closes ${closingDate}.`)), ...s.notifications] })); toast.success("RFQ sent to eligible local vendors");
     onPublished?.();
   }
-  return <div className="space-y-6"><Heading eyebrow="MONTHLY RFQ" title="Upload or build your monthly list" body="She Agent structures XLSX, CSV, PDF, or TXT lists, you review them, set the quote closing date, then eligible local Crown vendors are invited." /><label className="grid min-h-28 cursor-pointer place-items-center rounded-[28px] border-2 border-dashed border-[#C5E3E4] bg-[#F2F8F8] p-5 text-center"><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.pdf,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /><Upload className="size-8 text-[#155F65]" /><b>{sourceFileName || "Upload monthly list (XLSX, CSV, PDF, TXT or TSV)"}</b><span className="text-xs text-stone-500">Example: Rice, 5 kg, preferred brand</span></label><div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">Your list · {items.length} item{items.length === 1 ? "" : "s"}</h3><Button variant="outline" onClick={() => setItems((x) => [...x, { id: id("ITM"), name: "", quantity: 1, unit: "pack", brand: "Any" }])}><Plus />Add row</Button></div><div className="mt-4 space-y-3">{items.map((item, index) => { const unitOptions = item.unit && !REQUIREMENT_UNITS.includes(item.unit) ? [item.unit, ...REQUIREMENT_UNITS] : REQUIREMENT_UNITS; return <div key={item.id} className="grid gap-2 rounded-3xl bg-[#EEF2F2] p-3.5 md:grid-cols-[1.5fr_.5fr_.55fr_1fr_auto]"><input aria-label={`Item ${index + 1}`} value={item.name} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, name: e.target.value } : x))} placeholder="Product name" className={inputClass} /><input type="number" min=".1" step=".1" placeholder="Qty" value={item.quantity > 0 ? item.quantity : ""} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, quantity: Number(e.target.value) || 0 } : x))} className={inputClass} /><Select value={item.unit} onValueChange={(value) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, unit: value } : x))}><SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Unit" /></SelectTrigger><SelectContent>{unitOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select><input value={item.brand} placeholder="Brand (optional)" onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, brand: e.target.value } : x))} className={inputClass} /><Button variant="ghost" onClick={() => setItems((list) => list.filter((x) => x.id !== item.id))}><X /></Button></div>; })}</div></div><aside className="surface-card h-fit space-y-3 rounded-3xl p-5"><h3 className="text-lg font-semibold">Send for quotes</h3><div className="grid gap-3"><Field label="Request title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field><Field label="Quotes close on"><input type="date" min={tomorrow()} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputClass} /></Field><Field label="Delivery needed on"><input type="date" min={closingDate || tomorrow()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field></div><div className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Only vendors on the Crown plan whose service radius covers your address are invited.</div><Button onClick={submit} className="h-12 w-full"><Send />Publish RFQ</Button></aside></div></div>;
+  return <div className="space-y-6"><Heading eyebrow="MONTHLY RFQ" title="Upload or build your monthly list" body="Take a photo or upload an image, XLSX, CSV, PDF, or TXT list. She Agent scans and structures your items so you can review them before inviting eligible local Crown vendors." />
+    <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+      <label className={`grid min-h-28 cursor-pointer place-items-center rounded-[28px] border-2 border-dashed border-[#C5E3E4] bg-[#F2F8F8] p-5 text-center transition hover:border-[#155F65] ${scanningPhoto ? "pointer-events-none opacity-70" : ""}`}>
+        <input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,image/*,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+        <Upload className="size-8 text-[#155F65]" />
+        <b>{scanningPhoto ? "Scanning photo…" : sourceFileName || "Upload list or image (Photo, XLSX, CSV, PDF, TXT)"}</b>
+        <span className="text-xs text-stone-500">Example: Photo of handwritten list, or Rice, 5 kg, preferred brand</span>
+      </label>
+      <label className={`flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-[28px] border-2 border-[#155F65] bg-[#155F65] px-6 py-5 text-center text-white shadow-sm transition hover:bg-[#0F4A4F] ${scanningPhoto ? "pointer-events-none opacity-70" : ""}`}>
+        <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+        <Camera className="size-7" />
+        <span className="text-sm font-black">{scanningPhoto ? "Scanning…" : "Take photo"}</span>
+        <span className="text-[11px] text-white/80">Use mobile camera</span>
+      </label>
+    </div>
+    {photoPreviewUrl && (
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img src={photoPreviewUrl} alt="Scanned monthly requirement" className="size-14 shrink-0 rounded-xl object-cover border border-stone-200" />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold text-stone-800">{sourceFileName || "Captured photo"}</div>
+            <div className="text-xs text-stone-500">{scanningPhoto ? "Scanning items from photo…" : "Photo scanned — review extracted items below."}</div>
+          </div>
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { URL.revokeObjectURL(photoPreviewUrl); setPhotoPreviewUrl(""); setSourceFileName(""); }} aria-label="Clear photo">
+          <X className="size-4" />
+        </Button>
+      </div>
+    )}<div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">Your list · {items.length} item{items.length === 1 ? "" : "s"}</h3><Button variant="outline" onClick={() => setItems((x) => [...x, { id: id("ITM"), name: "", quantity: 1, unit: "pack", brand: "Any" }])}><Plus />Add row</Button></div><div className="mt-4 space-y-3">{items.map((item, index) => { const unitOptions = item.unit && !REQUIREMENT_UNITS.includes(item.unit) ? [item.unit, ...REQUIREMENT_UNITS] : REQUIREMENT_UNITS; return <div key={item.id} className="grid gap-2 rounded-3xl bg-[#EEF2F2] p-3.5 md:grid-cols-[1.5fr_.5fr_.55fr_1fr_auto]"><input aria-label={`Item ${index + 1}`} value={item.name} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, name: e.target.value } : x))} placeholder="Product name" className={inputClass} /><input type="number" min=".1" step=".1" placeholder="Qty" value={item.quantity > 0 ? item.quantity : ""} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, quantity: Number(e.target.value) || 0 } : x))} className={inputClass} /><Select value={item.unit} onValueChange={(value) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, unit: value } : x))}><SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Unit" /></SelectTrigger><SelectContent>{unitOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select><input value={item.brand} placeholder="Brand (optional)" onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, brand: e.target.value } : x))} className={inputClass} /><Button variant="ghost" onClick={() => setItems((list) => list.filter((x) => x.id !== item.id))}><X /></Button></div>; })}</div></div><aside className="surface-card h-fit space-y-3 rounded-3xl p-5"><h3 className="text-lg font-semibold">Send for quotes</h3><div className="grid gap-3"><Field label="Request title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field><Field label="Quotes close on"><input type="date" min={tomorrow()} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputClass} /></Field><Field label="Delivery needed on"><input type="date" min={closingDate || tomorrow()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field></div><div className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Only vendors on the Crown plan whose service radius covers your address are invited.</div><Button onClick={submit} className="h-12 w-full"><Send />Publish RFQ</Button></aside></div></div>;
 }
 
 function CustomerQuotesV4({ session, state, setState, onCreateNew }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onCreateNew?: () => void }) {
