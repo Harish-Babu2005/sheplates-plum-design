@@ -16,6 +16,7 @@ import { calculateBillingSummary } from "@/lib/billing";
 import { loadCustomerCoords, loadVendorBillingTerms } from "@/lib/billing-server";
 import { validateSkuSelection } from "@/lib/sku-master";
 import { canAddDeliveryStaff, canAddDeliverySlot, extractPlanCode } from "@/lib/plans";
+import { outletCertificationProblem } from "@/lib/vendor-compliance";
 
 type Role = "customer" | "vendor" | "operations" | "admin";
 
@@ -68,6 +69,17 @@ function orderNumber() {
 function recurrence(value: string) {
   const v = value.toLowerCase();
   return ["once", "daily", "weekly", "custom"].includes(v) ? v : "once";
+}
+
+function todayInIndia() {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
 function fulfilment(value: string) {
@@ -1520,9 +1532,90 @@ export async function POST(request: Request) {
     if (action === "save_outlet_certificate") {
       if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
       const outletId = String(body.outletId || "");
-      const result = await admin.from("vendor_outlets").update({ certificate_number: String(body.certificateNumber || "") || null, certificate_expiry: body.certificateExpiry ? String(body.certificateExpiry) : null, updated_at: new Date().toISOString() }).eq("id", outletId).eq("vendor_id", profile.vendor_id);
+      const certificateNumber = String(body.certificateNumber || "").trim();
+      const certificateExpiry = String(body.certificateExpiry || "").trim();
+      const certificateProblem = outletCertificationProblem(certificateNumber, certificateExpiry, todayInIndia());
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 400 });
+      if (!outletId) return NextResponse.json({ error: "Outlet is required." }, { status: 400 });
+      const result = await admin.from("vendor_outlets").update({ certificate_number: certificateNumber, certificate_expiry: certificateExpiry, updated_at: new Date().toISOString() }).eq("id", outletId).eq("vendor_id", profile.vendor_id).select("id").maybeSingle();
       if (result.error) throw result.error;
+      if (!result.data) return NextResponse.json({ error: "Outlet not found." }, { status: 404 });
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "create_vendor_outlet") {
+      if (profile.role !== "vendor" || !profile.vendor_id) return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      const name = String(body.name || "").trim();
+      const address = String(body.address || "").trim();
+      const latitude = Number(body.latitude);
+      const longitude = Number(body.longitude);
+      const radiusKm = Number(body.radiusKm);
+      const certificateNumber = String(body.certificateNumber || "").trim();
+      const certificateExpiry = String(body.certificateExpiry || "").trim();
+      if (!name) return NextResponse.json({ error: "Outlet name is required." }, { status: 400 });
+      if (!address) return NextResponse.json({ error: "Outlet address is required." }, { status: 400 });
+      if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return NextResponse.json({ error: "Find the outlet address on the map before submitting it." }, { status: 400 });
+      }
+      if (!Number.isFinite(radiusKm) || radiusKm < 0.5 || radiusKm > 100) {
+        return NextResponse.json({ error: "Service radius must be between 0.5 and 100 km." }, { status: 400 });
+      }
+      const certificateProblem = outletCertificationProblem(certificateNumber, certificateExpiry, todayInIndia());
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 400 });
+      const result = await admin.from("vendor_outlets").insert({
+        vendor_id: profile.vendor_id,
+        name,
+        address,
+        latitude,
+        longitude,
+        service_radius_km: radiusKm,
+        certificate_number: certificateNumber,
+        certificate_expiry: certificateExpiry,
+        active: false,
+        open_today: false,
+      }).select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path").single();
+      if (result.error) throw result.error;
+      const opsProfiles = await admin.from("profiles").select("id").in("role", ["operations", "admin"]).limit(10);
+      if (opsProfiles.data?.length) {
+        await admin.from("notifications").insert(
+          opsProfiles.data.map((ops) => ({
+            recipient_id: ops.id,
+            kind: "pos_outlet_submitted",
+            title: "New POS outlet awaiting approval",
+            body: `${name} (${address}) was submitted for verification.`,
+            entity_type: "vendor",
+            entity_id: profile.vendor_id,
+          }))
+        );
+      }
+      return NextResponse.json({ outlet: result.data });
+    }
+
+    if (action === "review_vendor_outlet") {
+      if (profile.role !== "operations" && profile.role !== "admin") {
+        return NextResponse.json({ error: "Operations access required." }, { status: 403 });
+      }
+      const outletId = String(body.outletId || "");
+      if (!outletId) return NextResponse.json({ error: "Outlet is required." }, { status: 400 });
+      const outlet = await admin.from("vendor_outlets")
+        .select("id,vendor_id,certificate_number,certificate_expiry")
+        .eq("id", outletId)
+        .maybeSingle();
+      if (outlet.error) throw outlet.error;
+      if (!outlet.data) return NextResponse.json({ error: "Outlet not found." }, { status: 404 });
+      const certificateProblem = outletCertificationProblem(
+        String(outlet.data.certificate_number || ""),
+        String(outlet.data.certificate_expiry || ""),
+        todayInIndia(),
+      );
+      if (certificateProblem) return NextResponse.json({ error: certificateProblem }, { status: 409 });
+      const result = await admin.from("vendor_outlets")
+        .update({ active: true, open_today: true, updated_at: new Date().toISOString() })
+        .eq("id", outletId)
+        .select("id,vendor_id,name,address,latitude,longitude,service_radius_km,open_today,active,certificate_number,certificate_expiry,certificate_storage_path")
+        .single();
+      if (result.error) throw result.error;
+      return NextResponse.json({ outlet: result.data });
     }
 
     if (action === "save_delivery_slot") {
