@@ -4355,6 +4355,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
   const items = [...storedSchedules, ...syntheticSchedules].sort((a, b) => b.startDate.localeCompare(a.startDate));
   const firstUpcoming = paidDeliveries.find((order) => order.date >= todayISO())?.date || todayISO();
   const [selectedDate, setSelectedDate] = useState(firstUpcoming);
+  const [scheduleTab, setScheduleTab] = useState<"live" | "past">("live");
   const [rescheduling, setRescheduling] = useState<Schedule | null>(null);
   const [pausingSchedule, setPausingSchedule] = useState<Schedule | null>(null);
   const [pausingBusy, setPausingBusy] = useState(false);
@@ -4528,7 +4529,41 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
         </div>;
       })}</div></div> : <div className="mt-4 rounded-2xl bg-stone-50 p-3 text-sm text-stone-500">No confirmed delivery on this date.</div>}
     </div>
-    {items.length ? <div className="grid gap-4 lg:grid-cols-2">{items.map((schedule) => {
+    {(() => {
+      const isSchedulePast = (schedule: Schedule) => {
+        const scheduleOrders = groupedOrders.get(schedule.id) || [];
+        const status = schedule.status || "Active";
+        const upcoming = scheduleOrders.filter((order) => order.date >= todayISO()).map((order) => order.date);
+        const isClosed = status === "Closed";
+        const isExpiredSchedule = isClosed || (schedule.endDate < todayISO() && !upcoming.length) || status === "Expired";
+        return isExpiredSchedule || status === "Cancelled" || status === "Completed";
+      };
+      const liveSchedules = items.filter((s) => !isSchedulePast(s));
+      const pastSchedules = items.filter((s) => isSchedulePast(s));
+      const visibleSchedules = scheduleTab === "live" ? liveSchedules : pastSchedules;
+      return (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Schedule status">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scheduleTab === "live"}
+              onClick={() => setScheduleTab("live")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "live" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Live schedules · {liveSchedules.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scheduleTab === "past"}
+              onClick={() => setScheduleTab("past")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${scheduleTab === "past" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Past schedules · {pastSchedules.length}
+            </button>
+          </div>
+          {visibleSchedules.length ? <div className="grid gap-4 lg:grid-cols-2">{visibleSchedules.map((schedule) => {
       const product = schedule.productId ? state.products.find((x) => x.id === schedule.productId) : undefined;
       const scheduleOrders = groupedOrders.get(schedule.id) || [];
       const status = schedule.status || "Active";
@@ -4560,12 +4595,11 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
               <button
                 type="button"
                 onClick={() => void handleCancelSchedule(schedule)}
-                className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700 hover:bg-red-100 transition shadow-2xs"
-                title="Cancel expired schedule (X)"
+                className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
+                title="Cancel expired schedule"
                 aria-label="Cancel expired schedule"
               >
-                <X className="size-3 text-red-600" />
-                <span>(X)</span>
+                <X className="size-3.5" />
               </button>
             )}
           </div>
@@ -4598,18 +4632,7 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
 
         <div className="mt-2 rounded-2xl bg-[#EEF2F2] p-3 text-xs text-stone-500"><MessageSquareText className="mr-2 inline size-4" />Reminder is prepared for one hour before each delivery.</div>
 
-        {isExpiredSchedule && status !== "Cancelled" ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => void handleCancelSchedule(schedule)} className="rounded-xl border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-bold">
-              <X className="mr-1 size-3.5 text-red-600" />Cancel expired schedule (X)
-            </Button>
-            {isClosed && isStaff && (
-              <Button size="sm" variant="outline" onClick={() => { setAdminReopeningSchedule(schedule); setAdminReason(""); }} className="border-[#155F65] text-[#155F65]">
-                <Play className="mr-1 size-3.5" />Reopen (Admin)
-              </Button>
-            )}
-          </div>
-        ) : persisted && !finished ? (
+        {persisted && !finished ? (
           <div className="mt-4 flex flex-wrap gap-2">
             {isPaused ? (
               <Button size="sm" onClick={() => executeResume(schedule)} disabled={actionBusyId === schedule.id} className="bg-[#155F65] text-white">
@@ -4632,7 +4655,10 @@ function SchedulesV4({ session, state, setState, navigate }: { session: DemoSess
           <div className="mt-4 text-xs font-bold text-stone-400">Schedule definition is syncing; the confirmed delivery dates above are already active.</div>
         ) : null}
       </div>;
-    })}</div> : <Empty icon={CalendarDays} title="No active paid schedules" body={pendingOrders.length ? "You have a schedule waiting in Cart for payment." : "Schedule a product, complete payment, and every confirmed delivery date will appear here."} action={pendingOrders.length ? <Button onClick={() => navigate("Cart")} className="rounded-xl bg-[#155F65]"><CreditCard />Go to checkout</Button> : <Button onClick={() => navigate("Marketplace")} variant="outline" className="rounded-xl"><ShoppingBag />Explore marketplace</Button>} />}
+    })}</div> : <Empty icon={CalendarDays} title={scheduleTab === "live" ? "No active live schedules" : "No past schedules"} body={scheduleTab === "live" ? (pendingOrders.length ? "You have a schedule waiting in Cart for payment." : "Schedule a product, complete payment, and every confirmed delivery date will appear here.") : "Expired, completed, or cancelled schedules will appear here."} action={scheduleTab === "live" ? (pendingOrders.length ? <Button onClick={() => navigate("Cart")} className="rounded-xl bg-[#155F65]"><CreditCard />Go to checkout</Button> : <Button onClick={() => navigate("Marketplace")} variant="outline" className="rounded-xl"><ShoppingBag />Explore marketplace</Button>) : undefined} />}
+        </div>
+      );
+    })()}
 
     {/* Pause Confirmation Dialog with 15-day warning */}
     <Dialog open={Boolean(pausingSchedule)} onOpenChange={(open) => !open && setPausingSchedule(null)}>
@@ -6931,12 +6957,11 @@ function CustomerOrderCard({
             <button
               type="button"
               onClick={() => onCancelOrder(order)}
-              className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-xs font-bold text-red-700 hover:bg-red-100 hover:border-red-400 transition shadow-2xs"
-              title="Cancel expired scheduled order (X)"
-              aria-label="Cancel expired scheduled order"
+              className="grid size-7 place-items-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition shadow-2xs"
+              title="Clear expired order"
+              aria-label="Clear expired order"
             >
-              <X className="size-3.5 text-red-600" />
-              <span>Cancel (X)</span>
+              <X className="size-3.5" />
             </button>
           )}
         </div>
@@ -7100,17 +7125,6 @@ function CustomerOrderCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isExpired && onCancelOrder && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onCancelOrder(order)}
-              className="rounded-xl border-red-300 bg-red-50 text-red-700 hover:bg-red-100 font-bold"
-            >
-              <X className="mr-1.5 size-4 text-red-600" />
-              Cancel (X)
-            </Button>
-          )}
           <Button
             size="sm"
             variant="outline"
@@ -7145,8 +7159,20 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
     return !sched || (sched.status !== "Paused" && sched.status !== "Closed");
   };
 
+  const clearedStorageKey = `sheplates_cleared_expired_orders_${session.email}`;
+  const [clearedExpiredIds, setClearedExpiredIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(clearedStorageKey);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [orderTab, setOrderTab] = useState<"live" | "past">("live");
+
   const baseOrders = (scope === "customer"
-    ? state.orders.filter((x) => x.customerEmail === session.email && x.payment !== "Pending" && x.status !== "Awaiting payment")
+    ? state.orders.filter((x) => x.customerEmail === session.email && x.payment !== "Pending" && x.status !== "Awaiting payment" && !clearedExpiredIds.includes(x.id))
     : scope === "vendor"
       ? state.orders.filter((x) => x.vendorId === vendor?.id && isPaidOrFoodDrop(x) && isScheduleActiveForVendor(x))
       : state.orders).sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a) || (b.id || "").localeCompare(a.id || ""));
@@ -7310,17 +7336,22 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   async function handleCancelOrder(order: Order) {
     try {
       if (isLiveSupabaseMode()) await updateLiveOrderStatus(order.id, "Cancelled");
+      setClearedExpiredIds((prev) => {
+        const next = prev.includes(order.id) ? prev : [...prev, order.id];
+        try {
+          window.localStorage.setItem(clearedStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
       setState((s) => ({
         ...s,
-        orders: s.orders.map((x) => x.id === order.id ? { ...x, status: "Cancelled" } : x),
-        notifications: [
-          notice(session.email, "customer", "Order cancelled", `Expired scheduled order #${order.orderNumber || order.id.slice(0, 8)} has been cancelled.`),
-          ...s.notifications,
-        ],
+        orders: s.orders.filter((x) => x.id !== order.id),
       }));
-      toast.success("Expired scheduled order cancelled");
+      toast.success("Expired order cleared");
     } catch (error) {
-      toast.error(errorMessage(error, "Failed to cancel expired order"));
+      toast.error(errorMessage(error, "Failed to clear expired order"));
     }
   }
 
@@ -7337,38 +7368,82 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
       return <div className="grid gap-3 lg:grid-cols-[1.6fr_1fr]"><div className="flex items-center justify-between gap-4 rounded-[28px] bg-[#155F65] px-6 py-5 text-white"><div><div className="text-xs text-white/80">Almost there! · {live.slot} slot</div><div className="text-[32px] font-bold leading-tight text-[#D9F5E7]">Arriving by {(live.slot.split(/[–-]| to /).pop() || live.slot).trim()}</div></div><span className="grid size-14 shrink-0 place-items-center rounded-full bg-[#155F65] text-white"><Truck className="size-7" /></span></div>
         <div className="flex items-center gap-3 rounded-[28px] bg-[#EEF2F2] p-4"><span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#155F65] text-lg font-bold">{(partner?.name || kitchen?.businessName || "D").slice(0, 1).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate font-semibold">{partner ? `${partner.name} · Delivery partner` : "Delivery partner not assigned yet"}</div><div className="truncate text-xs text-[#55656A]">{kitchen?.businessName || "Your kitchen"} team</div></div>{partner?.phone && <a href={`tel:${partner.phone}`} aria-label={`Call ${partner.name}`} className="grid size-11 shrink-0 place-items-center rounded-full bg-[#155F65] text-white"><PhoneCall className="size-5" /></a>}</div></div>;
     })()}
-    {orders.length ? <div className="space-y-4">
+    {scope === "customer" && (() => {
+      const sortedCustomerOrders = [...orders].sort((a, b) => {
+        const bTime = getOrderTimestamp(b);
+        const aTime = getOrderTimestamp(a);
+        if (bTime !== aTime) return bTime - aTime;
+        return (b.id || "").localeCompare(a.id || "");
+      });
+      const isPastOrder = (o: Order) => ["Completed", "Delivered", "Cancelled", "Rejected"].includes(o.status) || o.date < todayISO();
+      const liveOrders = sortedCustomerOrders.filter((o) => !isPastOrder(o));
+      const pastOrders = sortedCustomerOrders.filter((o) => isPastOrder(o));
+      const visibleCustomerOrders = orderTab === "live" ? liveOrders : pastOrders;
+      return (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1" role="tablist" aria-label="Order history">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={orderTab === "live"}
+              onClick={() => setOrderTab("live")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${orderTab === "live" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Live orders · {liveOrders.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={orderTab === "past"}
+              onClick={() => setOrderTab("past")}
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${orderTab === "past" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+            >
+              Past orders · {pastOrders.length}
+            </button>
+          </div>
+          {visibleCustomerOrders.length ? (
+            <div className="space-y-4">
+              {visibleCustomerOrders.map((order) => (
+                <CustomerOrderCard
+                  key={order.id}
+                  order={order}
+                  state={state}
+                  session={session}
+                  onViewDetails={(ord) => {
+                    dismissedOrderIdRef.current = null;
+                    setDetailsOrder(ord);
+                  }}
+                  onTrackOrder={(ord) => {
+                    dismissedOrderIdRef.current = null;
+                    setTrackingOrder(ord);
+                  }}
+                  onReschedule={(ord) => setRescheduling(ord)}
+                  onRateOrder={(ord) => setRatingOrder(ord)}
+                  onIssueThirdPartyCode={(ord) => void issueThirdPartyCode(ord)}
+                  onVerifyPickup={(ord) => void handleVerifyFoodDropPickup(ord)}
+                  onCancelOrder={(ord) => void handleCancelOrder(ord)}
+                  deliveryCodes={deliveryCodes}
+                  deliveryActionId={deliveryActionId}
+                />
+              ))}
+            </div>
+          ) : (
+            <Empty
+              icon={Package}
+              title={orderTab === "live" ? "No live orders" : "No past orders"}
+              body={orderTab === "live" ? "Active and upcoming orders will appear here." : "Delivered, cancelled, or expired orders will appear here."}
+            />
+          )}
+        </div>
+      );
+    })()}
+    {scope !== "customer" && (orders.length ? <div className="space-y-4">
       {[...orders].sort((a, b) => {
         const bTime = getOrderTimestamp(b);
         const aTime = getOrderTimestamp(a);
         if (bTime !== aTime) return bTime - aTime;
         return (b.id || "").localeCompare(a.id || "");
       }).map((order) => {
-        if (scope === "customer") {
-          return (
-            <CustomerOrderCard
-              key={order.id}
-              order={order}
-              state={state}
-              session={session}
-              onViewDetails={(ord) => {
-                dismissedOrderIdRef.current = null;
-                setDetailsOrder(ord);
-              }}
-              onTrackOrder={(ord) => {
-                dismissedOrderIdRef.current = null;
-                setTrackingOrder(ord);
-              }}
-              onReschedule={(ord) => setRescheduling(ord)}
-              onRateOrder={(ord) => setRatingOrder(ord)}
-              onIssueThirdPartyCode={(ord) => void issueThirdPartyCode(ord)}
-              onVerifyPickup={(ord) => void handleVerifyFoodDropPickup(ord)}
-              onCancelOrder={(ord) => void handleCancelOrder(ord)}
-              deliveryCodes={deliveryCodes}
-              deliveryActionId={deliveryActionId}
-            />
-          );
-        }
         const assignment = state.assignments.find((item) => item.orderId === order.id);
         const person = state.staff.find((item) => item.id === assignment?.staffId);
         const thirdPartyDelivery = state.thirdPartyDeliveries.find((request) => request.orderId === order.id);
@@ -7469,7 +7544,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
           </div>
         </div>;
       })}
-    </div> : <Empty icon={Package} title="No orders for this selection" body={scope === "vendor" ? "Try Tomorrow or All dates. Unpaid schedules stay with the customer until payment is completed." : "No paid orders are available in this view."} />}
+    </div> : <Empty icon={Package} title="No orders for this selection" body={scope === "vendor" ? "Try Tomorrow or All dates. Unpaid schedules stay with the customer until payment is completed." : "No paid orders are available in this view."} />)}
     <OrderDetailsDialog order={detailsOrder} close={handleCloseDetails} state={state} session={session} />
     <OrderTrackingDialog order={trackingOrder} close={handleCloseTracking} state={state} />
     <OrderRescheduleDialog order={rescheduling} close={() => setRescheduling(null)} state={state} setState={setState} />
