@@ -104,7 +104,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
 const VENDOR_TABS = ["Menu", "Weekly menu", "New Products", "Subscriptions", "Food Drops", "About", "Shorts", "Reviews"] as const;
 type VendorTabKey = (typeof VENDOR_TABS)[number];
 
-function ProductRow({ product, state, customerEmail, onAdd, onPlan, onToggleWishlist, isNew, planLabel = "Plan" }: { product: Product; state: V3State; customerEmail: string; onAdd: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
+function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, isNew, planLabel = "Schedule" }: { product: Product; state: V3State; customerEmail: string; onAdd?: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
   const isWishlisted = state.wishlist.some((item) => item.customerEmail === customerEmail && item.productId === product.id);
   const [descExpanded, setDescExpanded] = useState(false);
   const hasDesc = Boolean(product.description?.trim());
@@ -131,7 +131,7 @@ function ProductRow({ product, state, customerEmail, onAdd, onPlan, onToggleWish
     </div>
     <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
       <b className="text-xl tabular-nums">{money(priceOf(product, state))}</b>
-      <div className="flex items-center gap-1.5"><button type="button" onClick={() => onAdd(product)} className="h-9 rounded-full bg-[#155F65] px-5 text-sm font-bold text-white">Add</button><button type="button" onClick={() => onPlan(product)} className="h-9 rounded-full bg-white px-4 text-sm font-semibold">{planLabel}</button>
+      <div className="flex items-center gap-1.5"><button type="button" onClick={() => onPlan(product)} className="h-9 rounded-full bg-[#155F65] px-5 text-sm font-bold text-white">{planLabel}</button>
         <button type="button" onClick={() => onToggleWishlist(product)} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"} className={`grid size-9 place-items-center rounded-full bg-white transition ${isWishlisted ? "text-[#155F65]" : "text-[#5F6F74]"}`}><Heart className={`size-[18px] ${isWishlisted ? "fill-current" : ""}`} /></button></div>
     </div>
   </div>;

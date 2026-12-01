@@ -3072,18 +3072,25 @@ function Marketplace({
   const [maxCalories, setMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
   const [minProtein, setMinProtein] = useState(profile.agentMemory?.minProtein || 0);
   const [dietary, setDietary] = useState("All");
+  const [fulfilment, setFulfilment] = useState("All");
   const [sortBy, setSortBy] = useState("Recommended");
   const [deliveryDate, setDeliveryDate] = useState(tomorrow());
   const [periodDays, setPeriodDays] = useState(1);
 
+  const [draftCategory, setDraftCategory] = useState(category);
   const [draftMaxPrice, setDraftMaxPrice] = useState(profile.agentMemory?.lastBudget || 0);
   const [draftMaxCalories, setDraftMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
   const [draftMinProtein, setDraftMinProtein] = useState(profile.agentMemory?.minProtein || 0);
   const [draftDietary, setDraftDietary] = useState("All");
+  const [draftFulfilment, setDraftFulfilment] = useState("All");
   const [draftSortBy, setDraftSortBy] = useState("Recommended");
   const [draftDeliveryDate, setDraftDeliveryDate] = useState(tomorrow());
   const [draftPeriodDays, setDraftPeriodDays] = useState(1);
   const [dateFilterError, setDateFilterError] = useState("");
+
+  useEffect(() => {
+    setDraftCategory(category);
+  }, [category]);
 
   function validatePlanningDate(value: string): string {
     if (!value) return "Please choose a planning date.";
@@ -3101,10 +3108,12 @@ function Marketplace({
       return;
     }
     setDateFilterError("");
+    setCategory(draftCategory);
     setMaxPrice(draftMaxPrice);
     setMaxCalories(draftMaxCalories);
     setMinProtein(draftMinProtein);
     setDietary(draftDietary);
+    setFulfilment(draftFulfilment);
     setSortBy(draftSortBy);
     setDeliveryDate(draftDeliveryDate);
     setPeriodDays(draftPeriodDays);
@@ -3115,10 +3124,12 @@ function Marketplace({
   function clearAllFilters(clearQueryToo = false) {
     const defDate = tomorrow();
     setDateFilterError("");
+    setDraftCategory("All");
     setDraftMaxPrice(0);
     setDraftMaxCalories(0);
     setDraftMinProtein(0);
     setDraftDietary("All");
+    setDraftFulfilment("All");
     setDraftSortBy("Recommended");
     setDraftDeliveryDate(defDate);
     setDraftPeriodDays(1);
@@ -3126,6 +3137,7 @@ function Marketplace({
     setMaxCalories(0);
     setMinProtein(0);
     setDietary("All");
+    setFulfilment("All");
     setSortBy("Recommended");
     setDeliveryDate(defDate);
     setPeriodDays(1);
@@ -3134,10 +3146,12 @@ function Marketplace({
   }
 
   const hasPendingFilterChanges =
+    draftCategory !== category ||
     draftMaxPrice !== maxPrice ||
     draftMaxCalories !== maxCalories ||
     draftMinProtein !== minProtein ||
     draftDietary !== dietary ||
+    draftFulfilment !== fulfilment ||
     draftSortBy !== sortBy ||
     draftDeliveryDate !== deliveryDate ||
     draftPeriodDays !== periodDays;
@@ -3318,9 +3332,59 @@ function Marketplace({
 
   // The Vegetarian / Non-vegetarian / Contains egg choices come from the mark each vendor set on the product (never guessed), so a product with
   // no mark is never listed as vegetarian. Other dietary tags (for example "High protein") still filter by tag.
-  const foodTypeOptions = FOOD_TYPES.filter((type) => serviceable.some((product) => product.foodType === type.value));
-  const tagOptions = Array.from(new Set(serviceable.flatMap((product) => product.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
+  // Available filter options update dynamically according to the selected category (draftCategory).
+  const categoryScopedProducts = useMemo(
+    () => serviceable.filter((product) => groupMatches(draftCategory, product.category)),
+    [serviceable, draftCategory],
+  );
+  const foodTypeOptions = FOOD_TYPES.filter((type) => categoryScopedProducts.some((product) => product.foodType === type.value));
+  const tagOptions = Array.from(new Set(categoryScopedProducts.flatMap((product) => product.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
   const dietaryOptions = [...foodTypeOptions.map((type) => type.label), ...tagOptions];
+  const fulfilmentOptions = useMemo(() => {
+    const modes: string[] = [];
+    const hasDelivery = categoryScopedProducts.some((p) => state.vendors.find((v) => v.id === p.vendorId)?.delivery);
+    const hasPickup = categoryScopedProducts.some((p) => state.vendors.find((v) => v.id === p.vendorId)?.pickup);
+    if (hasDelivery) modes.push("Delivery");
+    if (hasPickup) modes.push("Pickup");
+    return modes;
+  }, [categoryScopedProducts, state.vendors]);
+  const hasCalorieData = draftCategory === "All" || categoryScopedProducts.some((p) => p.calories > 0);
+  const hasProteinData = draftCategory === "All" || categoryScopedProducts.some((p) => p.protein > 0);
+  const sortOptions = useMemo(() => {
+    const opts = ["Recommended", "Price low"];
+    if (hasProteinData) opts.push("Protein high");
+    if (hasCalorieData) opts.push("Calories low");
+    opts.push("Nearest");
+    return opts;
+  }, [hasProteinData, hasCalorieData]);
+  const quickBudgetOptions = useMemo(() => {
+    const defaults = [150, 300, 500, 1000];
+    if (!categoryScopedProducts.length) return defaults;
+    const prices = categoryScopedProducts.map((p) => finalPrice(p, state)).filter((p) => p > 0);
+    if (!prices.length) return defaults;
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const tiers = [100, 150, 300, 500, 1000, 2000].filter((t) => t >= minP && (t <= maxP || t === [100, 150, 300, 500, 1000, 2000].find((x) => x >= maxP)));
+    return tiers.length ? tiers.slice(0, 4) : defaults;
+  }, [categoryScopedProducts, state]);
+
+  function handleDraftCategoryChange(nextCategory: string) {
+    setDraftCategory(nextCategory);
+    const nextScoped = serviceable.filter((p) => groupMatches(nextCategory, p.category));
+    const nextFoodTypes = FOOD_TYPES.filter((type) => nextScoped.some((p) => p.foodType === type.value)).map((t) => t.label);
+    const nextTags = Array.from(new Set(nextScoped.flatMap((p) => p.dietaryTags))).filter((tag) => tag && !FOOD_TYPES.some((type) => type.label.toLowerCase() === tag.toLowerCase())).slice(0, 10);
+    const nextDietaryOpts = [...nextFoodTypes, ...nextTags];
+    if (draftDietary !== "All" && !nextDietaryOpts.includes(draftDietary)) setDraftDietary("All");
+    const nextHasDelivery = nextScoped.some((p) => state.vendors.find((v) => v.id === p.vendorId)?.delivery);
+    const nextHasPickup = nextScoped.some((p) => state.vendors.find((v) => v.id === p.vendorId)?.pickup);
+    if ((draftFulfilment === "Delivery" && !nextHasDelivery) || (draftFulfilment === "Pickup" && !nextHasPickup)) setDraftFulfilment("All");
+    const nextHasCalories = nextCategory === "All" || nextScoped.some((p) => p.calories > 0);
+    const nextHasProtein = nextCategory === "All" || nextScoped.some((p) => p.protein > 0);
+    if (!nextHasCalories) setDraftMaxCalories(0);
+    if (!nextHasProtein) setDraftMinProtein(0);
+    if ((draftSortBy === "Calories low" && !nextHasCalories) || (draftSortBy === "Protein high" && !nextHasProtein)) setDraftSortBy("Recommended");
+  }
+
   const matchesDietary = (product: Product, choice: string) => {
     const type = FOOD_TYPES.find((item) => item.label === choice);
     return type ? product.foodType === type.value : product.dietaryTags.includes(choice);
@@ -3338,6 +3402,7 @@ function Marketplace({
       && (!maxCalories || product.calories <= maxCalories)
       && (!minProtein || product.protein >= minProtein)
       && (dietary === "All" || matchesDietary(product, dietary))
+      && (fulfilment === "All" || (fulfilment === "Delivery" ? vendor.delivery : vendor.pickup))
       && (!vendorFilter || product.vendorId === vendorFilter);
   });
 
@@ -3363,7 +3428,7 @@ function Marketplace({
   const aiPicks = groundedAiPicks.length ? groundedAiPicks : [...serviceable].sort((a, b) => preferenceScore(b) - preferenceScore(a) || finalPrice(a, state) - finalPrice(b, state)).slice(0, 3);
   const featured = state.merchandising.featuredProductIds.map((productId) => serviceable.find((product) => product.id === productId)).filter(Boolean) as Product[];
   const periodEndDate = addDaysISO(deliveryDate, Math.max(0, periodDays - 1));
-  const activeFilterCount = [category !== "All", maxPrice > 0, maxCalories > 0, minProtein > 0, dietary !== "All", deliveryDate !== tomorrow(), periodDays !== 1].filter(Boolean).length;
+  const activeFilterCount = [category !== "All", maxPrice > 0, maxCalories > 0, minProtein > 0, dietary !== "All", fulfilment !== "All", deliveryDate !== tomorrow(), periodDays !== 1].filter(Boolean).length;
   useEffect(() => {
     onFilterCountChange?.(activeFilterCount);
   }, [activeFilterCount, onFilterCountChange]);
@@ -3400,8 +3465,7 @@ function Marketplace({
       <div className="k-pr-act">
         <div className="k-pr-price"><b>{money(finalPrice(product, state))}</b><span>per pack</span></div>
         <div className="k-pr-btns">
-          <button type="button" className="btn xs" onClick={() => addToCart(product)}><ShoppingCart className="size-4" />Add</button>
-          <button type="button" className="btn xs sec" onClick={() => openProduct(product)}><CalendarDays className="size-4" />Plan</button>
+          <button type="button" className="btn xs" onClick={() => openProduct(product)}>Schedule</button>
           <button type="button" onClick={() => setState((s) => ({ ...s, wishlist: isWishlisted ? s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === product.id)) : [{ customerEmail: session.email, productId: product.id, addedAt: new Date().toISOString() }, ...s.wishlist] }))} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} className={`ibtn sm round${isWishlisted ? " o" : ""}`}><Heart className="size-5" /></button>
         </div>
       </div>
@@ -3419,9 +3483,32 @@ function Marketplace({
       </div>
     )}
 
-    {view === "search" ? <div className="k-search-layout">
+    {view === "search" ? <>
+      <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); handleDraftCategoryChange(key); }} />
+      <div className="k-search-layout">
       <aside className={`k-filters sh${filtersOpen ? " open" : ""}`} aria-label="Filters"><div className="k-filters-head"><h2>Filters</h2><button type="button" className="k-filters-x" onClick={() => setFiltersOpen(false)} aria-label="Close filters"><X className="size-5" /></button></div>
         <div className="grid gap-3">
+          <Field label="Category">
+            <Select value={draftCategory} onValueChange={handleDraftCategoryChange}>
+              <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All categories</SelectItem>
+                {MARKET_GROUPS.map((group) => <SelectItem key={group.key} value={group.key}>{group.key}</SelectItem>)}
+                {draftCategory !== "All" && !MARKET_GROUPS.some((g) => g.key === draftCategory) && <SelectItem value={draftCategory}>{draftCategory}</SelectItem>}
+              </SelectContent>
+            </Select>
+          </Field>
+          {fulfilmentOptions.length > 0 && (
+            <Field label="Delivery / Fulfilment">
+              <Select value={draftFulfilment} onValueChange={setDraftFulfilment}>
+                <SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="All">All fulfilment</SelectItem>
+                  {fulfilmentOptions.map((mode) => <SelectItem key={mode} value={mode}>{mode}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field label="Planning from">
             <input
               type="date"
@@ -3444,13 +3531,13 @@ function Marketplace({
           </Field>
           <Field label="Planning period"><Select value={String(draftPeriodDays)} onValueChange={(value) => setDraftPeriodDays(Number(value))}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="1">This date</SelectItem><SelectItem value="7">Next 7 days</SelectItem><SelectItem value="14">Next 14 days</SelectItem><SelectItem value="30">Next 30 days</SelectItem></SelectContent></Select></Field>
           <Field label="Max budget"><input type="number" min="0" value={draftMaxPrice || ""} onChange={(e) => setDraftMaxPrice(Math.max(0, Number(e.target.value)))} placeholder="Any ₹" className={inputClass} /></Field>
-          <Field label="Max calories / pack"><input type="number" min="0" value={draftMaxCalories || ""} onChange={(e) => setDraftMaxCalories(Math.max(0, Number(e.target.value)))} placeholder="Any kcal" className={inputClass} /></Field>
-          <Field label="Min protein"><input type="number" min="0" value={draftMinProtein || ""} onChange={(e) => setDraftMinProtein(Math.max(0, Number(e.target.value)))} placeholder="Any grams" className={inputClass} /></Field>
-          <Field label="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>
-          <Field label="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{["Recommended", "Price low", "Protein high", "Calories low", "Nearest"].map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
+          {hasCalorieData && <Field label="Max calories / pack"><input type="number" min="0" value={draftMaxCalories || ""} onChange={(e) => setDraftMaxCalories(Math.max(0, Number(e.target.value)))} placeholder="Any kcal" className={inputClass} /></Field>}
+          {hasProteinData && <Field label="Min protein"><input type="number" min="0" value={draftMinProtein || ""} onChange={(e) => setDraftMinProtein(Math.max(0, Number(e.target.value)))} placeholder="Any grams" className={inputClass} /></Field>}
+          {dietaryOptions.length > 0 && <Field label="Dietary tag"><Select value={draftDietary} onValueChange={setDraftDietary}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="All">All dietary options</SelectItem>{dietaryOptions.map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}</SelectContent></Select></Field>}
+          <Field label="Sort"><Select value={draftSortBy} onValueChange={setDraftSortBy}><SelectTrigger className="h-11 rounded-2xl"><SelectValue /></SelectTrigger><SelectContent>{sortOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select></Field>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-black text-stone-500">Quick:</span>
-            {[150, 300, 500, 1000].map((budget) => {
+            {quickBudgetOptions.map((budget) => {
               const selectedBudget = draftMaxPrice === budget;
               return (
                 <button
@@ -3490,10 +3577,11 @@ function Marketplace({
       <div className="k-results"><div className="flex flex-wrap items-end justify-between gap-3"><Heading eyebrow="MARKETPLACE" title={query ? "Search results" : category !== "All" ? category : "Food near you"} body={`${visible.length} result${visible.length === 1 ? "" : "s"} near ${shortArea(profile.address)} · ${deliveryDate}${periodDays > 1 ? ` to ${periodEndDate}` : ""} · verified, open and serviceable vendors only`} /><Button variant="outline" onClick={() => void refreshMarketplace(true)} disabled={refreshing || !isLiveSupabaseMode()} className="rounded-xl"><RefreshCcw className={refreshing ? "animate-spin" : ""} />Refresh</Button></div>{catalogueError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{catalogueError}</div>}
         <div data-tour="products" className="k-plist">{visible.map(renderRow)}</div>
         {!visible.length && (locationConfirmed ? <div className="mt-5 space-y-4"><Empty icon={Store} title="No matching products" body={serviceable.length ? "Your filters are narrowing the currently serviceable marketplace. Clear one or more filters, or ask She Agent for alternatives." : emptyReason} action={serviceable.length ? <Button onClick={() => clearAllFilters(true)} variant="outline" className="rounded-xl">Clear marketplace filters</Button> : undefined} /><div className="grid gap-3 sm:grid-cols-5">{diagnostics && [["Verified", diagnostics.verified_vendors], ["Open", diagnostics.open_vendors], ["With stock", diagnostics.vendors_with_products], ["In radius", diagnostics.vendors_in_radius], ["Products", diagnostics.serviceable_products]].map(([label, value]) => <div key={String(label)} className="surface-card rounded-2xl p-3 text-center"><div className="text-xl font-black">{value}</div><div className="text-xs text-stone-500">{label}</div></div>)}</div></div> : <Empty icon={LocateFixed} title="Confirm your actual location first" body="Products are hidden until GPS or a searched address creates a real service pin." action={<Button onClick={() => setLocationOpen(true)} className="rounded-xl bg-[#155F65]"><LocateFixed />Detect my location</Button>} />)}
-      </div></div> : <>
+      </div></div>
+    </> : <>
       <CategoryGrid selected={category} onSelect={(key) => { setCategory(key); if (key !== "All") navigate("Search"); }} />
       <CampaignBanner campaigns={campaigns} onView={countCampaignView} onCta={runCampaign} fallback={<PromoBanner onShop={() => navigate("Food Drops")} />} />
-      <VendorRow title="Nearby kitchens" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
+      <VendorRow title="Nearby Businesses" vendors={popularVendors} state={state} profile={profile} onOpen={openVendor} />
       <VendorRow title="Home Foods" vendors={popularVendors.filter((v) => v.category === "Home food")} state={state} profile={profile} onOpen={openVendor} />
 
       <TasteOnboardingBanner state={state} setState={setState} session={session} />
@@ -3668,22 +3756,10 @@ function ScheduleDialog({ product, preset, close, session, state, setState, init
   )}{mode === "Third-party delivery" && <Field label="Instructions for the delivery handler"><Textarea maxLength={1000} value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Gate code, drop-off preference, or other handover details" className="min-h-24 rounded-xl" /><span className="text-right text-xs text-stone-500">{deliveryInstructions.length}/1,000</span><p className="text-xs text-stone-500">Third-party delivery is for one-time plans. After the vendor accepts, request a secure in-app handover code from Orders.</p></Field>}{isLiveSupabaseMode() && !state.thirdPartyDeliveryAvailable && <p className="text-xs text-amber-800">Third-party delivery is unavailable until its Supabase migrations are applied.</p>}<div className="rounded-2xl bg-[#EEF2F2] p-4"><div className="text-xs font-black uppercase tracking-widest text-stone-500">Delivery dates</div><div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">{deliveryDates.slice(0, 60).map((date) => <span key={date} className="rounded-full border bg-white px-2.5 py-1 text-xs font-bold">{new Date(`${date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>)}{deliveryDates.length > 60 && <span className="px-2 py-1 text-xs text-stone-500">+{deliveryDates.length - 60} more</span>}</div></div></div><div className="bg-[#EEF2F2] p-6 lg:order-1"><div className="rounded-3xl bg-white p-5"><div className="grid size-16 place-items-center rounded-2xl" style={{ background: categoryVisual(product.category).bg }}><ProductGlyph category={product.category} iconClassName="size-8" /></div><h3 className="mt-4 text-xl font-black">{product.name}</h3><p className="text-sm text-stone-500">{vendor.businessName} · {product.baseUnit}</p><div className="mt-5 space-y-3 text-sm"><Review label="Frequency" value={recurrence} /><Review label="Confirmed delivery dates" value={String(occurrences)} />{hasNutrition ? <Review label="Calories (all planned packs)" value={`${calories.toLocaleString("en-IN")} kcal`} /> : <Review label="Nutrition" value="Pending review" />}<Review label={pricesVary ? "Product price, first delivery" : "Product price per delivery"} value={money(firstBill.subtotal)} />{firstBill.gstAmount > 0 && <Review label={`GST${firstBill.gstRate ? ` (${firstBill.gstRate}%)` : ""} per delivery`} value={money(firstBill.gstAmount)} />}{mode === "Vendor delivery" && <Review label={`Delivery fee per delivery${firstBill.deliveryDistanceKm != null ? ` (${firstBill.deliveryDistanceKm.toFixed(1)} km)` : ""}`} value={money(firstBill.deliveryFee)} />}<Review label={pricesVary ? "First delivery, all included" : "Per delivery, all included"} value={money(perDelivery)} /><Review label="Total to activate schedule" value={money(price)} /></div><div className="mt-4 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">The schedule remains in checkout until payment. After payment, all confirmed delivery dates appear in My Schedule and Orders, and the vendor receives the order.</div><Button onClick={save} className="mt-5 h-12 w-full rounded-xl bg-[#155F65] font-black hover:bg-[#0F4A4F]"><CreditCard />Continue to payment</Button></div></div></div></DialogContent></Dialog>;
 }
 function WishlistView({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+  const [selected, setSelected] = useState<Product | null>(null);
   const items = state.wishlist.filter((w) => w.customerEmail === session.email);
   function remove(productId: string) {
     setState((s) => ({ ...s, wishlist: s.wishlist.filter((w) => !(w.customerEmail === session.email && w.productId === productId)) }));
-  }
-  async function addToCart(product: Product) {
-    const own = state.cart.filter((item) => item.customerEmail === session.email);
-    const existing = own.find((item) => item.productId === product.id && !item.foodDropId);
-    const nextOwn = existing ? own.map((item) => item.id === existing.id ? { ...item, quantity: item.quantity + 1 } : item) : [{ id: id("CART"), customerEmail: session.email, productId: product.id, quantity: 1 }, ...own];
-    setState((current) => ({ ...current, cart: [...current.cart.filter((item) => item.customerEmail !== session.email), ...nextOwn] }));
-    try {
-      if (isLiveSupabaseMode()) {
-        const saved = await syncLiveCart({ items: nextOwn.map((item) => ({ productId: item.productId, quantity: item.quantity, foodDropId: item.foodDropId })) });
-        if (saved.snapshot) setState((current) => mergeLiveCommerce(current, saved.snapshot as LiveCommerceStateSnapshot, session));
-      }
-      toast.success(`${product.name} added to cart`);
-    } catch (error) { toast.error(errorMessage(error, "Cart could not be saved")); }
   }
   return <div className="space-y-6"><Heading eyebrow="SAVED FOR LATER" title="Your wishlist" body="Products you've liked while browsing the marketplace, all in one place." />
     {items.length ? <div className="k-plist">{items.map((item) => {
@@ -3696,9 +3772,10 @@ function WishlistView({ session, state, setState }: { session: DemoSession; stat
         <div className="k-pr-body"><h3 className="break-words [overflow-wrap:anywhere]"><FoodTypeMark type={product.foodType} className="mr-1.5" />{product.name}</h3><p className="s m">{vendor?.businessName || "Vendor"} · {product.baseUnit}</p>
           {rating && <div className="k-pr-tags"><span className="rate"><Star className="size-4" />{rating.average.toFixed(1)} ({rating.count})</span></div>}</div>
         <div className="k-pr-act"><div className="k-pr-price"><b>{money(finalPrice(product, state))}</b><span>per pack</span></div>
-          <div className="k-pr-btns"><button type="button" className="btn xs" onClick={() => void addToCart(product)}><ShoppingCart className="size-4" />Add</button><button type="button" onClick={() => remove(product.id)} aria-label="Remove from wishlist" className="ibtn sm round o"><Heart className="size-5" /></button></div></div>
+          <div className="k-pr-btns"><button type="button" className="btn xs" onClick={() => setSelected(product)}>Schedule</button><button type="button" onClick={() => remove(product.id)} aria-label="Remove from wishlist" className="ibtn sm round o"><Heart className="size-5" /></button></div></div>
       </article>;
     })}</div> : <Empty icon={Heart} title="Your wishlist is empty" body="Tap the heart on any product in Marketplace to save it here for later." />}
+    <ScheduleDialog product={selected} close={() => setSelected(null)} session={session} state={state} setState={setState} />
   </div>;
 }
 function Schedules({ session, state }: { session: DemoSession; state: V3State }) { const items = state.schedules.filter((x) => x.customerEmail === session.email); return <div className="space-y-6"><Heading eyebrow="RECURRING PLAN" title="My product schedules" body="Each product keeps its own quantity unit, recurrence, dates and time window." />{items.length ? <div className="grid gap-4 lg:grid-cols-2">{items.map((schedule) => { const product = state.products.find((x) => x.id === schedule.productId); return <div key={schedule.id} className="surface-card rounded-[26px] p-5"><div className="flex items-center gap-3"><div className="grid size-12 place-items-center rounded-2xl" style={{ background: product ? categoryVisual(product.category).bg : "#f1f6e8" }}>{product ? <ProductGlyph category={product.category} /> : <Package className="size-6 text-stone-400" />}</div><div className="flex-1"><div className="font-black">{product?.name || "Product"}</div><div className="text-xs text-stone-500">{schedule.id}</div></div><Status>{schedule.recurrence}</Status></div><div className="mt-5 grid grid-cols-2 gap-3 text-sm"><Review label="Starts" value={schedule.startDate} /><Review label="Quantity" value={`${schedule.quantity} ${schedule.unit}`} /><Review label="Time" value={schedule.timeSlot} /><Review label="Mode" value={schedule.mode} /></div></div>; })}</div> : <Empty icon={CalendarDays} title="No schedules yet" body="Open Marketplace and schedule a product from a verified vendor." />}</div>; }
