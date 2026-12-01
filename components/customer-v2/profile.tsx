@@ -57,7 +57,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
     finally { setPrivacyBusy(false); }
   }
   const myReviews = state.reviews.filter((r) => r.customerEmail === session.email);
-  const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Monthly requirement", ListChecks], ["Ticket centre", TicketCheck]];
+  const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Ticket centre", TicketCheck]];
   const active = statuses.mine.length;
   return <div className="mx-auto max-w-3xl space-y-5">
     <section className="k-prof">
@@ -104,7 +104,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
 const VENDOR_TABS = ["Menu", "Weekly menu", "New Products", "Subscriptions", "Food Drops", "About", "Shorts", "Reviews"] as const;
 type VendorTabKey = (typeof VENDOR_TABS)[number];
 
-function ProductRow({ product, state, customerEmail, onAdd, onPlan, onToggleWishlist, isNew, planLabel = "Plan" }: { product: Product; state: V3State; customerEmail: string; onAdd: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
+function ProductRow({ product, state, customerEmail, onPlan, onToggleWishlist, isNew, planLabel = "Schedule" }: { product: Product; state: V3State; customerEmail: string; onAdd?: (p: Product) => void; onPlan: (p: Product) => void; onToggleWishlist: (p: Product) => void; isNew?: boolean; planLabel?: string }) {
   const isWishlisted = state.wishlist.some((item) => item.customerEmail === customerEmail && item.productId === product.id);
   const [descExpanded, setDescExpanded] = useState(false);
   const hasDesc = Boolean(product.description?.trim());
@@ -131,7 +131,7 @@ function ProductRow({ product, state, customerEmail, onAdd, onPlan, onToggleWish
     </div>
     <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
       <b className="text-xl tabular-nums">{money(priceOf(product, state))}</b>
-      <div className="flex items-center gap-1.5"><button type="button" onClick={() => onAdd(product)} className="h-9 rounded-full bg-[#155F65] px-5 text-sm font-bold text-white">Add</button><button type="button" onClick={() => onPlan(product)} className="h-9 rounded-full bg-white px-4 text-sm font-semibold">{planLabel}</button>
+      <div className="flex items-center gap-1.5"><button type="button" onClick={() => onPlan(product)} className="h-9 rounded-full bg-[#155F65] px-5 text-sm font-bold text-white">{planLabel}</button>
         <button type="button" onClick={() => onToggleWishlist(product)} aria-label={isWishlisted ? "Remove from wishlist" : "Save to wishlist"} aria-pressed={isWishlisted} title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"} className={`grid size-9 place-items-center rounded-full bg-white transition ${isWishlisted ? "text-[#155F65]" : "text-[#5F6F74]"}`}><Heart className={`size-[18px] ${isWishlisted ? "fill-current" : ""}`} /></button></div>
     </div>
   </div>;
@@ -280,7 +280,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     </div>
     {qrOpen && (
       <Dialog open onOpenChange={(v) => !v && setQrOpen(false)}>
-        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-3xl">
+        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">{vendor.businessName} QR Code</DialogTitle>
             <DialogDescription>Scan to view kitchen menu, schedule orders, and share with neighbours.</DialogDescription>
@@ -289,9 +289,11 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             <VendorQrCode
               vendorId={vendor.id}
               vendorName={vendor.businessName}
+              vendor={vendor}
               vendorCategory={vendor.category}
               vendorAddress={vendor.address}
               vendorLogo={vendor.logoUrl || photo}
+              customerView
             />
           </div>
         </DialogContent>
