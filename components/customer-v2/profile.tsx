@@ -57,7 +57,7 @@ export function ProfileTab({ session, state, setState, social, people, statuses,
     finally { setPrivacyBusy(false); }
   }
   const myReviews = state.reviews.filter((r) => r.customerEmail === session.email);
-  const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Monthly requirement", ListChecks], ["Ticket centre", TicketCheck]];
+  const links: [string, React.ComponentType<{ className?: string }>][] = [["Wishlist", Heart], ["Profile & food", UserRound], ["Orders", Package], ["My schedule", CalendarDays], ["Food Drops", Zap], ["My quotations", ClipboardCheck], ["Ticket centre", TicketCheck]];
   const active = statuses.mine.length;
   return <div className="mx-auto max-w-3xl space-y-5">
     <section className="k-prof">
@@ -280,7 +280,7 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
     </div>
     {qrOpen && (
       <Dialog open onOpenChange={(v) => !v && setQrOpen(false)}>
-        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-3xl">
+        <DialogContent className="max-h-[92vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto rounded-[28px] p-6 sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">{vendor.businessName} QR Code</DialogTitle>
             <DialogDescription>Scan to view kitchen menu, schedule orders, and share with neighbours.</DialogDescription>
@@ -289,9 +289,11 @@ export function VendorProfileDialog({ vendorId, onClose, state, customerEmail, s
             <VendorQrCode
               vendorId={vendor.id}
               vendorName={vendor.businessName}
+              vendor={vendor}
               vendorCategory={vendor.category}
               vendorAddress={vendor.address}
               vendorLogo={vendor.logoUrl || photo}
+              customerView
             />
           </div>
         </DialogContent>

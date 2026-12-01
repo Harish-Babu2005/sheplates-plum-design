@@ -2949,8 +2949,8 @@ function CustomerArea({
 }) {
   if (active === "Cart") return <CartView session={session} state={state} setState={setState} navigate={navigate} />;
   if (active === "My schedule") return <SchedulesV4 session={session} state={state} setState={setState} navigate={navigate} />;
-  if (active === "Monthly requirement") return <RequirementsV4 session={session} state={state} setState={setState} />;
-  if (active === "My quotations") return isLiveSupabaseMode() ? <LiveCustomerRfqs /> : <CustomerQuotesV4 session={session} state={state} setState={setState} />;
+  if (active === "Monthly requirement") return <CustomerQuotationsHub session={session} state={state} setState={setState} initialTab="new" />;
+  if (active === "My quotations") return <CustomerQuotationsHub session={session} state={state} setState={setState} />;
   if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="customer" />;
   if (active === "Profile & food") return <CustomerProfileV4 session={session} state={state} setState={setState} />;
   if (active === "Ticket centre") return <TicketCentre session={session} state={state} setState={setState} />;
@@ -4726,7 +4726,47 @@ function RescheduleDialog({ schedule, close, session, setState }: { schedule: Sc
 
 const REQUIREMENT_UNITS = ["kg", "g", "litre", "ml", "piece", "pack", "dozen"];
 
-function RequirementsV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function CustomerQuotationsHub({ session, state, setState, initialTab = "quotes" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; initialTab?: "quotes" | "new" }) {
+  const [tab, setTab] = useState<"quotes" | "new">(initialTab);
+  const [refreshKey, setRefreshKey] = useState(0);
+  return (
+    <div className="space-y-5">
+      <div className="inline-flex rounded-2xl bg-[#EEF2F2] p-1">
+        <button
+          type="button"
+          onClick={() => setTab("quotes")}
+          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "quotes" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+        >
+          My quotations
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("new")}
+          className={`rounded-xl px-4 py-2 text-sm font-bold transition ${tab === "new" ? "bg-[#155F65] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"}`}
+        >
+          Monthly requirement
+        </button>
+      </div>
+      {tab === "new" ? (
+        <RequirementsV4
+          session={session}
+          state={state}
+          setState={setState}
+          onPublished={() => {
+            setRefreshKey((k) => k + 1);
+            setTab("quotes");
+          }}
+        />
+      ) : isLiveSupabaseMode() ? (
+        <LiveCustomerRfqs key={refreshKey} onCreateNew={() => setTab("new")} />
+      ) : (
+        <CustomerQuotesV4 session={session} state={state} setState={setState} onCreateNew={() => setTab("new")} />
+      )}
+    </div>
+  );
+}
+
+function RequirementsV4({ session, state, setState, onPublished }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onPublished?: () => void }) {
   const [title, setTitle] = useState("Monthly household groceries"), [deliveryDate, setDeliveryDate] = useState(tomorrow()), [closingDate, setClosingDate] = useState(tomorrow()), [sourceFileName, setSourceFileName] = useState(""), [items, setItems] = useState<RequirementItem[]>([{ id: id("ITM"), name: "", quantity: 1, unit: "kg", brand: "Any" }]);
   async function upload(file?: File) {
     if (!file) return;
@@ -4754,17 +4794,19 @@ function RequirementsV4({ session, state, setState }: { session: DemoSession; st
         const result = await publishRequirement({ title, locality: shortArea(profile.address), latitude: profile.latitude!, longitude: profile.longitude!, deliveryDate, closingDate, items: valid.map((x) => ({ name: x.name, quantity: x.quantity, unit: x.unit, brand: x.brand })) });
         toast.success(result.invited ? `RFQ sent to ${result.invited} Crown vendor${result.invited === 1 ? "" : "s"} near you. Track replies under My quotations` : "RFQ saved. No Crown vendor covers your address yet");
         setItems([{ id: id("ITM"), name: "", quantity: 1, unit: "kg", brand: "Any" }]); setSourceFileName("");
+        onPublished?.();
       } catch (error) { toast.error(errorMessage(error, "The RFQ could not be published")); }
       return;
     } const eligible = state.vendors.filter((v) => v.verification === "Verified" && v.operational === "Active" && v.plan === "Crown" && (!profile || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude) === null || distanceKm(profile.latitude, profile.longitude, v.latitude, v.longitude)! <= v.radiusKm)); const requirement: Requirement = { id: id("RFQ"), customerEmail: session.email, title, deliveryDate, closingDate, sourceFileName, items: valid, status: "Quoting", invitedVendorIds: eligible.map((x) => x.id) }; setState((s) => ({ ...s, requirements: [requirement, ...s.requirements], notifications: [notice(session.email, "customer", "RFQ published", `${eligible.length} serviceable Crown vendor(s) were invited. Quotes close ${closingDate}.`), ...eligible.map((v) => notice(v.ownerEmail, "vendor", "New local RFQ", `${title} closes ${closingDate}.`)), ...s.notifications] })); toast.success("RFQ sent to eligible local vendors");
+    onPublished?.();
   }
   return <div className="space-y-6"><Heading eyebrow="MONTHLY RFQ" title="Upload or build your monthly list" body="She Agent structures XLSX, CSV, PDF, or TXT lists, you review them, set the quote closing date, then eligible local Crown vendors are invited." /><label className="grid min-h-28 cursor-pointer place-items-center rounded-[28px] border-2 border-dashed border-[#C5E3E4] bg-[#F2F8F8] p-5 text-center"><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.txt,.tsv,.pdf,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" className="hidden" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /><Upload className="size-8 text-[#155F65]" /><b>{sourceFileName || "Upload monthly list (XLSX, CSV, PDF, TXT or TSV)"}</b><span className="text-xs text-stone-500">Example: Rice, 5 kg, preferred brand</span></label><div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="surface-card rounded-3xl p-5"><div className="flex items-center justify-between gap-3"><h3 className="text-lg font-semibold">Your list · {items.length} item{items.length === 1 ? "" : "s"}</h3><Button variant="outline" onClick={() => setItems((x) => [...x, { id: id("ITM"), name: "", quantity: 1, unit: "pack", brand: "Any" }])}><Plus />Add row</Button></div><div className="mt-4 space-y-3">{items.map((item, index) => { const unitOptions = item.unit && !REQUIREMENT_UNITS.includes(item.unit) ? [item.unit, ...REQUIREMENT_UNITS] : REQUIREMENT_UNITS; return <div key={item.id} className="grid gap-2 rounded-3xl bg-[#EEF2F2] p-3.5 md:grid-cols-[1.5fr_.5fr_.55fr_1fr_auto]"><input aria-label={`Item ${index + 1}`} value={item.name} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, name: e.target.value } : x))} placeholder="Product name" className={inputClass} /><input type="number" min=".1" step=".1" placeholder="Qty" value={item.quantity > 0 ? item.quantity : ""} onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, quantity: Number(e.target.value) || 0 } : x))} className={inputClass} /><Select value={item.unit} onValueChange={(value) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, unit: value } : x))}><SelectTrigger className="h-11 rounded-xl"><SelectValue placeholder="Unit" /></SelectTrigger><SelectContent>{unitOptions.map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select><input value={item.brand} placeholder="Brand (optional)" onChange={(e) => setItems((list) => list.map((x) => x.id === item.id ? { ...x, brand: e.target.value } : x))} className={inputClass} /><Button variant="ghost" onClick={() => setItems((list) => list.filter((x) => x.id !== item.id))}><X /></Button></div>; })}</div></div><aside className="surface-card h-fit space-y-3 rounded-3xl p-5"><h3 className="text-lg font-semibold">Send for quotes</h3><div className="grid gap-3"><Field label="Request title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} /></Field><Field label="Quotes close on"><input type="date" min={tomorrow()} value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputClass} /></Field><Field label="Delivery needed on"><input type="date" min={closingDate || tomorrow()} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={inputClass} /></Field></div><div className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Only vendors on the Crown plan whose service radius covers your address are invited.</div><Button onClick={submit} className="h-12 w-full"><Send />Publish RFQ</Button></aside></div></div>;
 }
 
-function CustomerQuotesV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
+function CustomerQuotesV4({ session, state, setState, onCreateNew }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; onCreateNew?: () => void }) {
   const requirements = state.requirements.filter((x) => x.customerEmail === session.email);
   function selectQuote(quote: Quote) { const req = state.requirements.find((x) => x.id === quote.requirementId); if (!req) return; const order: Order = { id: id("ORD"), customerEmail: session.email, vendorId: quote.vendorId, description: req.title, quantity: req.items.length, unit: "items", total: quote.total + quote.deliveryFee, date: req.deliveryDate, slot: "Vendor to confirm", mode: "Vendor delivery", status: "Awaiting payment", payment: "Pending", cancellationFee: 0 }; setState((s) => ({ ...s, quotes: s.quotes.map((x) => x.requirementId === quote.requirementId ? { ...x, status: x.id === quote.id ? "Selected" : "Not selected" } : x), requirements: s.requirements.map((x) => x.id === req.id ? { ...x, status: "Awarded" } : x), orders: [order, ...s.orders], notifications: [notice(session.email, "customer", "Quotation selected", `${money(order.total)} order created for ${order.date}. Complete payment to confirm order.`), ...s.notifications] })); toast.success("Quotation selected. Complete payment to confirm order."); }
-  return <div className="space-y-5"><Heading eyebrow="RFP / RFQ TRACKING" title="My quotations" body="Compare the sealed offers from invited Crown vendors and award the winner yourself." />
+  return <div className="space-y-5"><Heading eyebrow="RFP / RFQ TRACKING" title="My quotations" body="Compare the sealed offers from invited Crown vendors and award the winner yourself." action={onCreateNew ? <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">+ New monthly requirement</Button> : undefined} />
     {requirements.length ? requirements.map((req) => {
       const invited = req.invitedVendorIds || []; const quotes = state.quotes.filter((x) => x.requirementId === req.id && (state.vendors.find((v) => v.id === x.vendorId)?.plan === "Crown"));
       const best = quotes.length ? Math.min(...quotes.map((q) => q.total + q.deliveryFee)) : 0;
@@ -4781,7 +4823,7 @@ function CustomerQuotesV4({ session, state, setState }: { session: DemoSession; 
         })}</div></>
           : <div className="rounded-3xl bg-[#FFF4CF] p-4 text-sm text-[#795900]">No vendor has accepted yet. Responses remain open until {req.closingDate || "the closing date"}.</div>}
       </section>;
-    }) : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Upload a monthly list and publish it to serviceable local vendors." />}</div>;
+    }) : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Create a monthly requirement here to invite serviceable local Crown vendors." action={onCreateNew ? <Button type="button" onClick={onCreateNew} className="rounded-xl bg-[#155F65] font-bold text-white hover:bg-[#0F4A4F]">Create monthly requirement</Button> : undefined} />}</div>;
 }
 
 function CustomerProfileV4({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
