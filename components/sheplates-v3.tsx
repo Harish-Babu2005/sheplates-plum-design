@@ -6233,76 +6233,81 @@ type TimelineStep = {
 
 function getOrderTimeline(order: Order): TimelineStep[] {
   const isPickup = order.mode === "Self pickup";
-  const step3Label = isPickup ? "Ready for Pickup" : "Out for Delivery";
-  const step4Label = isPickup ? "Picked Up" : "Delivered";
+  const isFoodDrop = Boolean(order.foodDropId || order.paymentProvider === "food_drop_pickup");
+
+  const stages: { key: string; label: string; captions?: Partial<Record<TimelineStep["state"], string>> }[] = isFoodDrop
+    ? [
+        { key: "confirmed", label: "Confirmed", captions: { completed: "Booked", current: "Slot booked" } },
+        { key: "ready_for_pickup", label: "Ready for Pickup", captions: { completed: "Ready", current: "Ready to pick" } },
+        { key: "delivered", label: "Picked Up", captions: { completed: "Collected" } },
+      ]
+    : isPickup
+      ? [
+          { key: "scheduled", label: "Scheduled", captions: { completed: "Recorded", current: "Awaiting vendor" } },
+          { key: "confirmed", label: "Confirmed", captions: { completed: "Accepted", current: "Slot booked" } },
+          { key: "preparing", label: "Preparing", captions: { completed: "Prepared", current: "In kitchen" } },
+          { key: "ready_for_pickup", label: "Ready for Pickup", captions: { completed: "Ready", current: "Ready to pick" } },
+          { key: "delivered", label: "Picked Up", captions: { completed: "Collected" } },
+        ]
+      : [
+          { key: "scheduled", label: "Scheduled", captions: { completed: "Recorded", current: "Awaiting vendor" } },
+          { key: "confirmed", label: "Confirmed", captions: { completed: "Accepted", current: "Slot booked" } },
+          { key: "preparing", label: "Preparing", captions: { completed: "Prepared", current: "In kitchen" } },
+          { key: "ready", label: "Ready", captions: { completed: "Packed", current: "Packed & ready" } },
+          { key: "out_for_delivery", label: "Out for Delivery", captions: { completed: "Dispatched", current: "On the way" } },
+          { key: "delivered", label: "Delivered", captions: { completed: "Fulfilled" } },
+        ];
 
   if (order.status === "Cancelled" || order.status === "Cancellation requested") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed", caption: "Received" },
-      { key: "confirmed", label: order.status === "Cancelled" ? "Cancelled" : "Cancellation Pending", state: "cancelled", caption: "Stopped" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-    ];
+    return stages.map((stage, idx) => {
+      if (idx === 0) return { key: stage.key, label: stage.label, state: "completed", caption: "Received" };
+      if (idx === 1) {
+        return {
+          key: stage.key,
+          label: order.status === "Cancelled" ? "Cancelled" : "Cancellation Pending",
+          state: "cancelled",
+          caption: "Stopped",
+        };
+      }
+      return { key: stage.key, label: stage.label, state: "upcoming" };
+    });
   }
 
-  if (order.status === "Delivered" || order.status === "Completed") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed", caption: "Confirmed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed", caption: "Prepared" },
-      { key: "transit", label: step3Label, state: "completed", caption: isPickup ? "Ready" : "Dispatched" },
-      { key: "delivered", label: step4Label, state: "completed", caption: isPickup ? "Collected" : "Fulfilled" },
-    ];
-  }
+  const statusToKey: Record<string, string> = {
+    Scheduled: "scheduled",
+    Confirmed: "confirmed",
+    Preparing: "preparing",
+    Ready: isPickup || isFoodDrop ? "ready_for_pickup" : "ready",
+    "Ready for pickup": isPickup || isFoodDrop ? "ready_for_pickup" : "ready",
+    "Out for delivery": "out_for_delivery",
+    Delivered: "delivered",
+    Completed: "delivered",
+  };
 
-  if (order.status === "Out for delivery") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed" },
-      { key: "transit", label: step3Label, state: "current", caption: "On the way" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-    ];
-  }
+  const activeKey = statusToKey[order.status] || stages[0].key;
+  const activeIdx = Math.max(0, stages.findIndex((s) => s.key === activeKey));
+  const isFinal = order.status === "Delivered" || order.status === "Completed";
 
-  if (order.status === "Ready" || order.status === "Ready for pickup") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed" },
-      { key: "transit", label: step3Label, state: "current", caption: isPickup ? "Ready to pick" : "Packed & ready" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-    ];
-  }
-
-  if (order.status === "Preparing") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "current", caption: "In kitchen" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-    ];
-  }
-
-  if (order.status === "Confirmed") {
-    return [
-      { key: "placed", label: "Order Placed", state: "completed" },
-      { key: "confirmed", label: "Vendor Confirmed", state: "completed", caption: "Slot booked" },
-      { key: "transit", label: step3Label, state: "upcoming" },
-      { key: "delivered", label: step4Label, state: "upcoming" },
-    ];
-  }
-
-  // Default / Scheduled
-  return [
-    { key: "placed", label: "Order Placed", state: "completed", caption: "Recorded" },
-    { key: "confirmed", label: "Vendor Confirmed", state: "current", caption: "Awaiting slot" },
-    { key: "transit", label: step3Label, state: "upcoming" },
-    { key: "delivered", label: step4Label, state: "upcoming" },
-  ];
+  return stages.map((stage, idx) => {
+    const state: TimelineStep["state"] =
+      idx < activeIdx || (idx === activeIdx && isFinal)
+        ? "completed"
+        : idx === activeIdx
+          ? "current"
+          : "upcoming";
+    return {
+      key: stage.key,
+      label: stage.label,
+      state,
+      caption: stage.captions?.[state],
+    };
+  });
 }
 
 function CompactDeliveryTimeline({ timeline }: { timeline: TimelineStep[] }) {
   return (
-    <div className="w-full">
-      <div className="relative flex items-center justify-between">
+    <div className="w-full overflow-x-auto pb-1">
+      <div className={`relative flex items-center justify-between ${timeline.length > 4 ? "min-w-[460px]" : ""}`}>
         {timeline.map((step, idx) => {
           const isLast = idx === timeline.length - 1;
           const isCompleted = step.state === "completed";
