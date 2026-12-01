@@ -35,7 +35,7 @@ import { CommercialTermsPanel } from "@/components/vendor-commercial";
 import { AgreementPanel, OpsAgreementPanel } from "@/components/vendor-signing";
 import { WeeklyMenuManager, type PlanPreset } from "@/components/weekly-menu";
 import { dayPrice, isOrderable, orderItemLabel, parsePlanName, weekdayOfDate, withMarkup, type MenuCell } from "@/lib/weekly-menu";
-import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, phoneFieldProblem, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
+import { COMPLIANCE_DOCS, EMPTY_COMPLIANCE_FIELDS, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION, complianceFieldProblems, documentEntry, documentTitle, fssaiFieldProblem, outletCertificationProblem, phoneFieldProblem, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocType, type VendorComplianceDocument } from "@/lib/vendor-compliance";
 import { CATALOGUE_TEMPLATE_CSV, MAX_IMPORT_ROWS, matchCategory, readCatalogueText, rowProblems, type CatalogueDraftRow } from "@/lib/catalogue-import";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -69,7 +69,7 @@ import { demoAccounts, type DemoSession } from "@/lib/sheplates-v2-data";
 import { nutritionLooksConsistent, type Nutrition } from "@/lib/nutrition";
 import {
   acceptLiveThirdPartyDelivery, issueLiveThirdPartyDeliveryCode, verifyLiveThirdPartyDeliveryCode,
-  decideLiveVendorVerification, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
+  decideLiveVendorVerification, createLiveVendorOutlet, reviewLiveVendorOutlet, getAccessToken, isLiveSupabaseMode, isSupabaseConfigured,
   loadLiveCustomerPreference, loadLiveCustomerMemory, clearLiveCustomerMemory, loadLiveMarketplace, loadLiveOperationsWorkspace, loadLiveVendorWorkspace, loadLiveCommerceSnapshot,
   loadLiveNotifications, markLiveNotificationsRead, saveLiveCustomerProfile, saveLiveVendorProfile, saveLiveVendorBranding, uploadLiveVendorImage,
   liveSignOut, saveLiveCustomerLocation, saveLiveVendorLocation, saveLiveVendorProduct, updateLiveVendorProduct,
@@ -78,7 +78,7 @@ import {
   loadLiveTasteProfile, saveLiveTasteProfile, recordLiveTasteFeedback, fetchLiveFoodAttributes,
   loadLiveFoodDrops, loadLiveWeeklyMenus, loadLiveVendorFoodDrops, createLiveFoodDrop, updateLiveFoodDrop, cancelLiveFoodDrop, loadLiveFoodDropClaims, claimLiveFoodDrop,
   loadLiveGuestVendorStore,
-  type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type MarketplaceDiagnostics,
+  type LiveMarketplaceRow, type LiveMenuItemRow, type LiveVendorRow, type LiveVendorOutletRow, type MarketplaceDiagnostics,
   subscribeLiveNotifications,
 } from "@/lib/supabase";
 import {
@@ -263,7 +263,7 @@ export type Vendor = {
     isLow?: boolean;
   };
 };
-type VendorOutlet = { id: string; name: string; address: string; latitude?: number; longitude?: number; radiusKm: number; openToday: boolean; certificateNumber?: string; certificateName?: string; certificateExpiry?: string };
+type VendorOutlet = { id: string; name: string; address: string; latitude?: number; longitude?: number; radiusKm: number; openToday: boolean; active?: boolean; certificateNumber?: string; certificateName?: string; certificateExpiry?: string };
 type Schedule = {
   id: string; customerEmail: string; productId: string; vendorId: string; startDate: string;
   endDate: string; recurrence: "Once" | "Daily" | "Weekly" | "Custom"; weekdays: string[];
@@ -843,7 +843,7 @@ function complianceDocumentsFromLive(rows: Array<Record<string, unknown>> | unde
     };
   });
 }
-function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: string }, document?: Record<string, unknown>, documents?: Array<Record<string, unknown>>): Vendor {
+function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: string }, document?: Record<string, unknown>, documents?: Array<Record<string, unknown>>, outlets?: LiveVendorOutletRow[]): Vendor {
   const sortedDocs = [...(documents || [])].sort((a, b) => {
     const tA = new Date(String(a.updated_at || a.created_at || 0)).getTime();
     const tB = new Date(String(b.updated_at || b.created_at || 0)).getTime();
@@ -871,6 +871,19 @@ function vendorFromLive(row: LiveVendorRow, identity?: { email?: string; name?: 
     termsAcceptedAt: row.terms_accepted_at || undefined,
     termsDocumentReference: row.terms_document_reference || undefined,
     documents: documents ? complianceDocumentsFromLive(sortedDocs) : undefined,
+    outlets: outlets?.filter((outlet) => outlet.vendor_id === row.id).map((outlet) => ({
+      id: outlet.id,
+      name: outlet.name,
+      address: outlet.address,
+      latitude: Number(outlet.latitude),
+      longitude: Number(outlet.longitude),
+      radiusKm: Number(outlet.service_radius_km),
+      openToday: outlet.open_today,
+      active: outlet.active,
+      certificateNumber: outlet.certificate_number || undefined,
+      certificateExpiry: outlet.certificate_expiry || undefined,
+      certificateName: outlet.certificate_storage_path?.split("/").pop() || undefined,
+    })),
   };
 }
 function productFromLive(row: LiveMenuItemRow): Product {
@@ -2022,7 +2035,7 @@ export function SheplatesV3() {
         const workspace = await loadLiveVendorWorkspace(syncSession.vendorId);
         if (!cancelled) setState((current) => {
           const existing = current.vendors.find((v) => v.id === syncSession.vendorId);
-          const live = vendorFromLive(workspace.vendor, { email: syncSession.email, name: syncSession.name }, workspace.document || undefined, workspace.documents as Array<Record<string, unknown>> | undefined);
+          const live = vendorFromLive(workspace.vendor, { email: syncSession.email, name: syncSession.name }, workspace.document || undefined, workspace.documents as Array<Record<string, unknown>> | undefined, workspace.outlets);
           if (!live.logoUrl && existing?.logoUrl) live.logoUrl = existing.logoUrl;
           if (!live.bannerUrl && existing?.bannerUrl) live.bannerUrl = existing.bannerUrl;
           if (!live.ownerRole && existing?.ownerRole) live.ownerRole = existing.ownerRole;
@@ -2041,7 +2054,7 @@ export function SheplatesV3() {
           vendors: workspace.vendors.map((row) => {
             const profile = workspace.profiles.find((item) => item.vendor_id === row.id || item.id === row.owner_id);
             const own = workspace.documents.filter((item) => item.vendor_id === row.id);
-            return vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>);
+            return vendorFromLive(row, { name: profile?.full_name }, own.find((item) => item.document_type === "food_certificate" || item.document_type === "fssai") || own[0], own as Array<Record<string, unknown>>, workspace.outlets);
           }),
           products: workspace.products.map(productFromLive),
           markups: { ...current.markups, ...(workspace.markups || {}) },
@@ -2767,7 +2780,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       close?.();
     } catch (caught) { toast.error(errorMessage(caught, "Application could not be submitted")); } finally { setBusy(false); }
   }
-  async function persistOnboardingDraft(nextStep: number, finalize = false) {
+  async function persistOnboardingDraft(nextStep: number, finalize = false, addressOverride?: string) {
     if (operationsCreated || !isLiveSupabaseMode()) return;
     const token = await getAccessToken();
     if (!token) return;
@@ -2786,7 +2799,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
           ownerRole: form.ownerRole || "Proprietor",
           phone: form.phone,
           email: form.ownerEmail,
-          address: form.address,
+          address: addressOverride ?? form.address,
           latitude: form.lat,
           longitude: form.lng,
           radiusKm: form.radius,
@@ -2846,6 +2859,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
   }
   function detect() { if (!navigator.geolocation) return toast.error("Location is unavailable"); setLocating(true); navigator.geolocation.getCurrentPosition(async (position) => { const point = { lat: position.coords.latitude, lng: position.coords.longitude }; set("lat", point.lat); set("lng", point.lng); set("address", `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add store details`); try { const place = await findLocation(point); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success(`Actual store GPS location detected (±${Math.round(position.coords.accuracy)} m)`); } catch (error) { toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the store details."); } finally { setLocating(false); } }, () => { setLocating(false); toast.info("Allow precise location in Chrome, or search the complete store address"); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }); }
   async function locateAddress() { if (!form.address.trim()) return toast.error("Enter the store address first"); setMapBusy(true); try { const place = await findLocation({ address: form.address }); set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); toast.success("Store address pinned on the map"); } catch (error) { toast.error(errorMessage(error, "Address was not found")); } finally { setMapBusy(false); } }
+  const [savingAddress, setSavingAddress] = useState(false);
   async function saveStoreAddress() {
     const trimmed = form.address.trim();
     if (!trimmed) {
@@ -2854,20 +2868,15 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
       return toast.error("Enter the store address first");
     }
     setAddressError("");
-    if (!Number.isFinite(form.lat) || !Number.isFinite(form.lng)) {
-      setMapBusy(true);
-      try {
-        const place = await findLocation({ address: trimmed });
-        set("address", place.address);
-        set("lat", place.latitude);
-        set("lng", place.longitude);
-      } catch {
-        // Keep manually entered store address even if geocoding is unavailable.
-      } finally {
-        setMapBusy(false);
-      }
+    setSavingAddress(true);
+    try {
+      await persistOnboardingDraft(step, false, trimmed);
+      toast.success("Address saved");
+    } catch (error) {
+      toast.error(errorMessage(error, "Address could not be saved"));
+    } finally {
+      setSavingAddress(false);
     }
-    toast.success("Store address saved");
   }
   return <div className={operationsCreated ? "sp-v7" : "sp-v7 k-onb min-h-screen bg-[#EEF2F2] p-4 sm:p-8"}>{!operationsCreated && <div className="mx-auto flex max-w-6xl items-center justify-between"><Logo /><button onClick={onLogout} className="text-sm font-bold text-stone-500">Sign out</button></div>}<div className={operationsCreated ? "grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]" : "mx-auto mt-8 max-w-6xl"}><div className="surface-card rounded-[34px] p-6 shadow-xl sm:p-8"><div className="k-stepper-wrap"><p className="sr-only">Vendor onboarding · {step}/4</p><ol className="k-stepper" aria-label="Onboarding steps">{["Business", "Location", "Fulfilment", "Certificate"].map((label, index) => { const n = index + 1; const done = n < step; return <li key={label} className={`${done ? "done" : n === step ? "now" : ""}`} aria-current={n === step ? "step" : undefined}><span className="k-step-dot">{done ? <Check className="size-4" /> : n}</span><span className="k-step-label">{label}</span></li>; })}</ol><h1 className="mt-5 text-2xl font-bold">{["Business profile", "Location & service radius", "Fulfilment controls", "Food certification"][step - 1]}</h1></div>
     {step === 1 && <div className="mt-7 grid gap-5 md:grid-cols-2">
@@ -2883,7 +2892,7 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
         <Textarea ref={addressRef} id="vendor-store-address-input" value={form.address} onChange={(e) => { set("address", e.target.value); if (addressError) setAddressError(""); }} className="min-h-28 rounded-xl" placeholder="Street, landmark, area, city and PIN" />
         {addressError && <p role="alert" data-testid="field-error" className="mt-1 text-xs font-semibold text-[#b42332]">{addressError}</p>}
       </Field>
-      <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
+      <LocationSuggestions query={form.address} onSelect={(place) => { set("address", place.address); set("lat", place.latitude); set("lng", place.longitude); }} /><div className="flex flex-wrap gap-2"><Button onClick={detect} disabled={locating} variant="outline" className="rounded-xl"><LocateFixed className={locating ? "animate-spin" : ""} />{locating ? "Finding current address…" : "Use current location"}</Button><Button onClick={locateAddress} disabled={mapBusy} variant="outline" className="rounded-xl"><Search className={mapBusy ? "animate-pulse" : ""} />{mapBusy ? "Finding…" : "Find typed address"}</Button></div><Button onClick={() => void saveStoreAddress()} disabled={savingAddress} variant="outline" className="w-full rounded-xl"><Check />{savingAddress ? "Saving address..." : "Save address"}</Button><Field label={`Supply radius · ${form.radius} km`} hint="You can adjust this daily after onboarding"><Slider value={[form.radius]} min={1} max={30} step={1} onValueChange={(value) => set("radius", value[0])} /></Field></div><MapPreview lat={form.lat} lng={form.lng} radius={form.radius} label="Store service location" /></div>}
     {step === 3 && <div className="mt-7 grid gap-4 md:grid-cols-3"><ToggleCard icon={Truck} title="Vendor delivery" body="Your own staff delivers orders" checked={form.delivery} setChecked={(v) => set("delivery", v)} /><ToggleCard icon={ShoppingBag} title="Self pickup" body="Customer collects from your store" checked={form.pickup} setChecked={(v) => set("pickup", v)} /><div className="surface-card-muted rounded-3xl p-5"><Store className="text-[#155F65]" /><h3 className="mt-4 font-black">Operating duration: 7 hours</h3><p className="mt-2 text-sm leading-6 text-stone-500">No fixed opening or closing time was provided. </p><p className="mt-3 text-xs font-bold text-stone-500">Closed until verified. After approval, you can open or close for the day without changing your profile.</p></div></div>}
     {step === 4 && <ComplianceStep fssai={form.fssai} setFssai={(value) => { set("fssai", value); if (fssaiError) setFssaiError(""); }} expiry={form.expiry} setExpiry={(value) => { set("expiry", value); if (expiryError) setExpiryError(""); }} minExpiry={tomorrow()} certificate={file} setCertificate={(next) => { setFile(next); if (certificateError) setCertificateError(""); }} fields={docFields} setField={(key, value) => setDocFields((current) => ({ ...current, [key]: value }))} files={docFiles} setFile={(key, next) => setDocFiles((current) => ({ ...current, [key]: next }))} termsAccepted={termsAccepted} setTermsAccepted={setTermsAccepted} fssaiError={fssaiError} expiryError={expiryError} certificateError={certificateError} fssaiInputRef={fssaiRef} expiryInputRef={expiryRef} />}
     <div className="mt-8 flex justify-between"><Button variant="outline" disabled={step === 1} onClick={() => setStep((s) => s - 1)} className="rounded-xl"><ArrowLeft />Back</Button>{step < 4 ? <Button onClick={continueOnboarding} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue<ArrowRight /></Button> : operationsCreated ? <Button onClick={() => void submit()} disabled={busy || !termsAccepted} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]"><FileCheck2 />{busy ? "Submitting…" : "Submit for verification"}</Button> : <Button onClick={() => void continueToPlanAndPay()} disabled={busy} className="rounded-xl bg-[#155F65] hover:bg-[#0F4A4F]">Continue to plan &amp; agreement<ArrowRight /></Button>}</div></div>{operationsCreated && <aside className="surface-card rounded-3xl p-5"><h3 className="text-lg font-semibold">Documents to collect</h3><ul className="mt-3 space-y-2 text-sm">{[["PAN", true], ["Identity proof", true], ["Address proof", true], ["FSSAI licence", true], ["Bank proof", true], ["GST (if applicable)", false]].map(([label, required]) => <li key={String(label)} className="flex items-center gap-2"><span className={`grid size-5 place-items-center rounded-full ${required ? "bg-[#155F65]" : "bg-[#DDE3E4]"}`}>{required ? <Check className="size-3.5" /> : null}</span>{String(label)}</li>)}</ul><p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-4 shrink-0" />The vendor cannot go live until the FSSAI licence is valid and Operations has verified every required document.</p></aside>}</div>
@@ -5786,6 +5795,17 @@ function readImage(file: File, done: (value: string) => void, maxWidth = 800, ma
 
 function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }: { vendor: Vendor; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; session: DemoSession; onOpenVendorProfile?: () => void }) {
   const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [addOutletOpen, setAddOutletOpen] = useState(false);
+  const [savingOutlet, setSavingOutlet] = useState(false);
+  const [findingOutletLocation, setFindingOutletLocation] = useState(false);
+  const [locatingOutlet, setLocatingOutlet] = useState(false);
+  const [pendingOutletFiles, setPendingOutletFiles] = useState<Record<string, File | null>>({});
+  const [uploadingOutletFileId, setUploadingOutletFileId] = useState("");
+  const [certificateOutlet, setCertificateOutlet] = useState<VendorOutlet | null>(null);
+  const [certificateNumber, setCertificateNumber] = useState("");
+  const [certificateExpiry, setCertificateExpiry] = useState("");
+  const [savingCertificate, setSavingCertificate] = useState(false);
+  const [outletDraft, setOutletDraft] = useState({ name: "", address: "", latitude: undefined as number | undefined, longitude: undefined as number | undefined, radiusKm: vendor.radiusKm, certificateNumber: "", certificateExpiry: "", certificateFile: null as File | null });
   const outlets = vendor.outlets || [{ id: `${vendor.id}-main`, name: "Main outlet", address: vendor.address, latitude: vendor.latitude, longitude: vendor.longitude, radiusKm: vendor.radiusKm, openToday: vendor.openToday, certificateNumber: vendor.fssaiNumber, certificateName: vendor.certificateName, certificateExpiry: vendor.expiryDate }];
   function asset(kind: "logoUrl" | "bannerUrl", file?: File) {
     if (!file) return;
@@ -5815,14 +5835,182 @@ function StorefrontPos({ vendor, state, setState, session, onOpenVendorProfile }
       }
     }, maxW, maxH, 0.85);
   }
-  function addOutlet() { const name = prompt("Outlet / POS name"); const address = prompt("Complete outlet address"); if (!name || !address) return; const outlet: VendorOutlet = { id: id("POS"), name, address, radiusKm: vendor.radiusKm, openToday: false }; setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, outlets: [...outlets, outlet] } : x) })); toast.success("Outlet added. Add its certification and exact location before opening."); }
+  function openAddOutlet() {
+    setOutletDraft({ name: "", address: "", latitude: undefined, longitude: undefined, radiusKm: vendor.radiusKm, certificateNumber: "", certificateExpiry: "", certificateFile: null });
+    setAddOutletOpen(true);
+  }
+  function detectOutletLocation() {
+    if (!navigator.geolocation) return toast.error("Location is unavailable");
+    setLocatingOutlet(true);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const point = { lat: Number(position.coords.latitude.toFixed(6)), lng: Number(position.coords.longitude.toFixed(6)) };
+        setOutletDraft((current) => ({
+          ...current,
+          latitude: point.lat,
+          longitude: point.lng,
+          address: current.address.trim() || `GPS pin ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} — add outlet details`,
+        }));
+        try {
+          const place = await findLocation(point);
+          setOutletDraft((current) => ({ ...current, address: place.address || current.address, latitude: place.latitude, longitude: place.longitude }));
+          toast.success("Current GPS location pinned on the map");
+        } catch (error) {
+          toast.info(error instanceof Error ? `${error.message} The exact GPS pin is still saved.` : "The exact GPS pin is saved; add the outlet details.");
+        } finally {
+          setLocatingOutlet(false);
+        }
+      },
+      () => {
+        setLocatingOutlet(false);
+        toast.info("Allow precise location in your browser, or search the complete outlet address");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
+  }
+  async function findOutletLocation() {
+    if (!outletDraft.address.trim()) return toast.error("Enter the complete outlet address first.");
+    setFindingOutletLocation(true);
+    try {
+      const place = await findLocation({ address: outletDraft.address.trim() });
+      setOutletDraft((current) => ({ ...current, address: place.address || current.address, latitude: place.latitude, longitude: place.longitude }));
+      toast.success("Outlet address pinned on the map");
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not find that outlet address"));
+    } finally {
+      setFindingOutletLocation(false);
+    }
+  }
+  function saveOutletAddressDraft() {
+    const trimmed = outletDraft.address.trim();
+    if (!trimmed) return toast.error("Please enter the outlet address.");
+    setOutletDraft((current) => ({ ...current, address: trimmed }));
+    if (Number.isFinite(outletDraft.latitude) && Number.isFinite(outletDraft.longitude)) {
+      toast.success("Outlet address and pin saved.");
+    } else {
+      toast.success("Outlet address saved. Pin it on the map before submitting.");
+    }
+  }
+  async function saveOutletCertificateFile(outlet: VendorOutlet) {
+    const file = pendingOutletFiles[outlet.id];
+    if (!file) return toast.error("Choose a PDF certificate file first.");
+    const problem = pdfProblem(file, "Outlet certificate");
+    if (problem) return toast.error(problem);
+    setUploadingOutletFileId(outlet.id);
+    try {
+      let savedName = file.name;
+      if (isLiveSupabaseMode()) {
+        const uploaded = await uploadLiveCertificate({
+          vendorId: vendor.id,
+          outletId: outlet.id.endsWith("-main") ? undefined : outlet.id,
+          file,
+          documentNumber: outlet.certificateNumber,
+          expiryDate: outlet.certificateExpiry,
+        });
+        savedName = uploaded.fileName || file.name;
+      }
+      updateOutlet(outlet.id, { certificateName: savedName });
+      setPendingOutletFiles((current) => ({ ...current, [outlet.id]: null }));
+      toast.success("Outlet certificate file saved.");
+    } catch (error) {
+      toast.error(errorMessage(error, "Certificate file could not be saved"));
+    } finally {
+      setUploadingOutletFileId("");
+    }
+  }
+  async function addOutlet() {
+    const name = outletDraft.name.trim();
+    const address = outletDraft.address.trim();
+    if (!name) return toast.error("Outlet name is required.");
+    if (!address) return toast.error("Outlet address is required.");
+    if (!Number.isFinite(outletDraft.latitude) || !Number.isFinite(outletDraft.longitude)) return toast.error("Find and confirm the outlet location on the map.");
+    const certificateProblem = outletCertificationProblem(outletDraft.certificateNumber, outletDraft.certificateExpiry, todayISO());
+    if (certificateProblem) return toast.error(certificateProblem);
+    if (outletDraft.certificateFile) {
+      const fileProblem = pdfProblem(outletDraft.certificateFile, "Outlet certificate");
+      if (fileProblem) return toast.error(fileProblem);
+    }
+    setSavingOutlet(true);
+    try {
+      const outlet = isLiveSupabaseMode()
+        ? await createLiveVendorOutlet({
+          name,
+          address,
+          latitude: outletDraft.latitude!,
+          longitude: outletDraft.longitude!,
+          radiusKm: outletDraft.radiusKm,
+          certificateNumber: outletDraft.certificateNumber.trim(),
+          certificateExpiry: outletDraft.certificateExpiry,
+        })
+        : {
+          id: id("POS"), vendor_id: vendor.id, name, address, latitude: outletDraft.latitude!,
+          longitude: outletDraft.longitude!, service_radius_km: outletDraft.radiusKm,
+          open_today: false, active: false, certificate_number: outletDraft.certificateNumber.trim(),
+          certificate_expiry: outletDraft.certificateExpiry, certificate_storage_path: null,
+        };
+      let uploadedFileName: string | undefined = outletDraft.certificateFile?.name;
+      if (outletDraft.certificateFile && isLiveSupabaseMode()) {
+        const uploaded = await uploadLiveCertificate({
+          vendorId: vendor.id,
+          outletId: outlet.id,
+          file: outletDraft.certificateFile,
+          documentNumber: outletDraft.certificateNumber.trim(),
+          expiryDate: outletDraft.certificateExpiry,
+        });
+        uploadedFileName = uploaded.fileName || outletDraft.certificateFile.name;
+      }
+      setState((current) => ({
+        ...current,
+        vendors: current.vendors.map((item) => item.id === vendor.id ? {
+          ...item,
+          outlets: [...(item.outlets || []), {
+            id: outlet.id, name: outlet.name, address: outlet.address,
+            latitude: Number(outlet.latitude), longitude: Number(outlet.longitude),
+            radiusKm: Number(outlet.service_radius_km), openToday: outlet.open_today, active: outlet.active,
+            certificateNumber: outlet.certificate_number || undefined, certificateExpiry: outlet.certificate_expiry || undefined,
+            certificateName: uploadedFileName || outlet.certificate_storage_path?.split("/").pop() || undefined,
+          }],
+        } : item),
+        notifications: [notice("operations@sheplates.demo", "operations", "New POS outlet submitted", `${vendor.businessName} submitted POS "${name}" for approval.`), ...current.notifications],
+        audit: [audit(session, "Submitted POS outlet for approval", `${vendor.businessName} · ${name}`), ...current.audit],
+      }));
+      setAddOutletOpen(false);
+      toast.success("POS submitted. It will open after Operations approval.");
+    } catch (error) {
+      toast.error(errorMessage(error, "POS could not be saved"));
+    } finally {
+      setSavingOutlet(false);
+    }
+  }
   function updateOutlet(outletId: string, patch: Partial<VendorOutlet>) { setState((s) => ({ ...s, vendors: s.vendors.map((x) => x.id === vendor.id ? { ...x, outlets: outlets.map((outlet) => outlet.id === outletId ? { ...outlet, ...patch } : outlet) } : x), audit: [audit(session, "Updated outlet", `${vendor.businessName} · ${outletId}`), ...s.audit] })); }
-  function editCertification(outlet: VendorOutlet) { const number = prompt("Certification / licence number", outlet.certificateNumber || "") ?? (outlet.certificateNumber || ""); const expiry = prompt("Expiry date (YYYY-MM-DD)", outlet.certificateExpiry || "") ?? (outlet.certificateExpiry || ""); updateOutlet(outlet.id, { certificateNumber: number, certificateExpiry: expiry }); toast.success("Outlet certification saved"); }
-  return <div className="space-y-6"><Heading eyebrow="ONLINE SHOP" title="Brand storefront & POS locations" body="Manage the brand and each physical POS/outlet. Each outlet can keep its own certification details." action={<div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={() => setEditProfileOpen(true)} className="h-9 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1" />Edit Profile &amp; Branding</Button>{onOpenVendorProfile && <Button size="sm" variant="outline" onClick={onOpenVendorProfile} className="h-9 rounded-xl text-xs font-bold text-[#155F65] bg-white"><Eye className="size-3.5 mr-1" />Preview Store</Button>}<Button onClick={addOutlet} className="bg-[#155F65]"><Plus />Add POS / outlet</Button></div>} />
+  function editCertification(outlet: VendorOutlet) {
+    setCertificateOutlet(outlet);
+    setCertificateNumber(outlet.certificateNumber || "");
+    setCertificateExpiry(outlet.certificateExpiry || "");
+  }
+  async function saveCertification() {
+    if (!certificateOutlet) return;
+    const problem = outletCertificationProblem(certificateNumber, certificateExpiry, todayISO());
+    if (problem) return toast.error(problem);
+    setSavingCertificate(true);
+    try {
+      if (isLiveSupabaseMode()) await saveLiveOutletCertificate({ outletId: certificateOutlet.id, certificateNumber: certificateNumber.trim(), certificateExpiry });
+      updateOutlet(certificateOutlet.id, { certificateNumber: certificateNumber.trim(), certificateExpiry });
+      setCertificateOutlet(null);
+      toast.success("Outlet certification saved.");
+    } catch (error) {
+      toast.error(errorMessage(error, "Outlet certification could not be saved"));
+    } finally {
+      setSavingCertificate(false);
+    }
+  }
+  return <div className="space-y-6"><Heading eyebrow="ONLINE SHOP" title="Brand storefront & POS locations" body="Manage the brand and each physical POS/outlet. Each outlet can keep its own certification details." action={<div className="flex flex-wrap items-center gap-2"><Button size="sm" variant="outline" onClick={() => setEditProfileOpen(true)} className="h-9 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1" />Edit Profile &amp; Branding</Button>{onOpenVendorProfile && <Button size="sm" variant="outline" onClick={onOpenVendorProfile} className="h-9 rounded-xl text-xs font-bold text-[#155F65] bg-white"><Eye className="size-3.5 mr-1" />Preview Store</Button>}<Button onClick={openAddOutlet} className="bg-[#155F65]"><Plus />Add POS / outlet</Button></div>} />
     <div className="surface-card overflow-hidden rounded-4xl"><div className="relative h-40 bg-linear-to-r from-[#155F65] to-[#155F65] sm:h-52">{vendor.bannerUrl && <img src={vendor.bannerUrl} alt="Store banner" className="h-full w-full object-cover" />}<div className="absolute inset-0 bg-linear-to-t from-black/25 via-transparent to-transparent" /><label className="absolute right-3 top-3 flex cursor-pointer items-center gap-2 rounded-full border border-white/60 bg-white/92 px-3 py-2 text-[11px] font-black text-[#202827] shadow-lg backdrop-blur"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("bannerUrl", e.target.files?.[0])} /><ImageUp className="size-4" /><span className="hidden sm:inline">Update cover</span></label></div><div className="relative p-5 pt-12 sm:p-6 sm:pt-14"><div className="absolute -top-10 left-5 size-20 sm:-top-12 sm:left-6 sm:size-24"><div className="grid h-full w-full place-items-center overflow-hidden rounded-3xl border-4 border-white bg-[#EAF4F2] text-3xl font-black text-[#155F65] shadow-xl">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="Store logo" className="h-full w-full object-cover" /> : vendor.businessName[0]}</div><button type="button" onClick={() => { const el = document.getElementById("vendor-store-qr"); if (el) el.scrollIntoView({ behavior: "smooth" }); else toast.info("Store QR Code is available below"); }} className="absolute -top-2 -right-2 grid size-8 place-items-center rounded-full border-2 border-white bg-white text-[#155F65] shadow-lg hover:bg-stone-50" title="View Store QR Code"><QrCode className="size-4" /></button><label className="absolute -bottom-2 -right-2 grid size-9 cursor-pointer place-items-center rounded-full border-2 border-white bg-[#155F65] text-white shadow-lg" title="Update logo"><input type="file" accept="image/*" className="hidden" onChange={(e) => asset("logoUrl", e.target.files?.[0])} /><Pencil className="size-3.5" /></label></div><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-black">{vendor.businessName}</h2><p className="mt-0.5 text-xs font-bold text-[#155F65]">{vendor.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{vendor.ownerName}</span>{vendor.phone ? ` · 📞 ${vendor.phone}` : ""}</p><p className="mt-1 text-sm text-stone-500">{vendor.category} · {state.products.filter((x) => x.vendorId === vendor.id && x.active).length} published products · {vendor.radiusKm} km radius</p></div></div>{vendor.bio && <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-stone-600 bg-stone-50 p-2.5 rounded-xl border border-stone-200/60">“{vendor.bio}”</p>}</div></div>
-    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => editCertification(outlet)}><Pencil />Edit</Button></div><label className="mt-3 inline-flex cursor-pointer items-center text-xs font-black text-[#155F65]"><input type="file" className="hidden" accept=".pdf,image/*" onChange={(e) => updateOutlet(outlet.id, { certificateName: e.target.files?.[0]?.name || outlet.certificateName })} /><Upload className="mr-1 size-3.5" />{outlet.certificateName || "Upload certificate"}</label></div></div>)}</div>
+    <div className="grid gap-4 lg:grid-cols-2">{outlets.map((outlet) => { const pendingFile = pendingOutletFiles[outlet.id] || null; const isUploading = uploadingOutletFileId === outlet.id; return <div key={outlet.id} className="surface-card rounded-[26px] p-5"><div className="flex items-start gap-3"><div className="grid size-11 place-items-center rounded-xl bg-[#EAF4F2] text-[#155F65]"><Building2 /></div><div className="min-w-0 flex-1"><b>{outlet.name}</b><p className="mt-1 text-sm text-stone-500">{outlet.address}</p></div><Status>{outlet.active === false ? "Pending approval" : outlet.openToday ? "Open" : "Closed"}</Status></div><div className="mt-3 text-xs text-stone-500">Service radius: {outlet.radiusKm} km · {Number.isFinite(outlet.latitude) ? "Pinned" : "Needs map pin"}</div><div className="mt-4 rounded-2xl bg-[#EEF2F2] p-3 text-sm"><div className="flex items-center justify-between gap-3"><div><b>Outlet certification</b><div className="mt-1 text-xs text-stone-500">{outlet.certificateNumber || "Not added"}{outlet.certificateExpiry ? ` · expires ${outlet.certificateExpiry}` : ""}</div></div><Button size="sm" variant="outline" onClick={() => editCertification(outlet)}><Pencil />Edit</Button></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><label className="inline-flex cursor-pointer items-center text-xs font-black text-[#155F65] hover:underline"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setPendingOutletFiles((current) => ({ ...current, [outlet.id]: next })); }} /><Upload className="mr-1 size-3.5" />{pendingFile ? pendingFile.name : (outlet.certificateName || "Choose certificate PDF")}</label><Button type="button" size="sm" variant="outline" disabled={!pendingFile || isUploading} onClick={() => void saveOutletCertificateFile(outlet)} className="h-8 rounded-xl bg-white text-xs font-bold"><Check className="size-3.5" />{isUploading ? "Saving…" : "Save file"}</Button></div></div></div>; })}</div>
     <div id="vendor-store-qr"><VendorQrCode vendorId={vendor.id} vendorName={vendor.businessName} vendor={vendor} onOpenStore={onOpenVendorProfile} /></div>
     {editProfileOpen && <EditVendorProfileDialog open onClose={() => setEditProfileOpen(false)} vendor={vendor} setState={setState} session={session} />}
+    <Dialog open={addOutletOpen} onOpenChange={setAddOutletOpen}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-5xl"><DialogHeader><DialogTitle className="text-xl font-black">Add POS / outlet</DialogTitle><DialogDescription>Save the outlet details and certification. Operations will review it before the outlet opens to customers.</DialogDescription></DialogHeader><div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]"><div className="space-y-4"><Field label="Outlet name"><input className={inputClass} value={outletDraft.name} onChange={(event) => setOutletDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Downtown store" /></Field><Field label="Full outlet address"><Textarea className="min-h-24 rounded-xl" value={outletDraft.address} onChange={(event) => setOutletDraft((current) => ({ ...current, address: event.target.value, latitude: undefined, longitude: undefined }))} placeholder="Street, area, city and PIN" /></Field><LocationSuggestions query={outletDraft.address} onSelect={(place) => setOutletDraft((current) => ({ ...current, address: place.address, latitude: place.latitude, longitude: place.longitude }))} /><div className="flex flex-wrap gap-2"><Button type="button" onClick={detectOutletLocation} disabled={locatingOutlet} variant="outline" className="rounded-xl"><LocateFixed className={locatingOutlet ? "animate-spin" : ""} />{locatingOutlet ? "Finding GPS…" : "Use current GPS location"}</Button><Button type="button" onClick={() => void findOutletLocation()} disabled={findingOutletLocation} variant="outline" className="rounded-xl"><Search className={findingOutletLocation ? "animate-pulse" : ""} />{findingOutletLocation ? "Finding…" : "Find typed address"}</Button><Button type="button" onClick={saveOutletAddressDraft} variant="outline" className="rounded-xl"><Check />Save address</Button></div><Field label={`Service radius · ${outletDraft.radiusKm} km`} hint="Choose a radius between 0.5 and 100 km."><input className={inputClass} type="number" min="0.5" max="100" step="0.5" value={outletDraft.radiusKm} onChange={(event) => setOutletDraft((current) => ({ ...current, radiusKm: Number(event.target.value) }))} /></Field><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={outletDraft.certificateNumber} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateNumber: event.target.value.replace(/\D/g, "").slice(0, 14) }))} placeholder="14-digit FSSAI number" /></Field><Field label="Certification expiry date"><input className={`${inputClass} ${outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={outletDraft.certificateExpiry} onChange={(event) => setOutletDraft((current) => ({ ...current, certificateExpiry: event.target.value }))} />{outletDraft.certificateExpiry && outletDraft.certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><Field label="Certification file (PDF)"><label className="flex h-11 cursor-pointer items-center rounded-2xl border bg-white px-3.5 text-sm font-bold"><input type="file" className="hidden" accept=".pdf,application/pdf" onChange={(e) => { const next = e.target.files?.[0] || null; if (!next) return; const problem = pdfProblem(next, "Outlet certificate"); if (problem) { toast.error(problem); e.target.value = ""; return; } setOutletDraft((current) => ({ ...current, certificateFile: next })); }} /><Upload className="mr-2 size-4" />{outletDraft.certificateFile ? outletDraft.certificateFile.name : "Choose certificate PDF"}</label></Field><div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAddOutletOpen(false)}>Cancel</Button><Button type="button" disabled={savingOutlet} onClick={() => void addOutlet()} className="rounded-xl bg-[#155F65]">{savingOutlet ? "Saving…" : "Submit for approval"}</Button></div></div><div className="min-w-0"><MapPreview lat={outletDraft.latitude} lng={outletDraft.longitude} radius={outletDraft.radiusKm} label="POS outlet pin" onPinChange={async (point) => { const next = { latitude: Number(point.lat.toFixed(6)), longitude: Number(point.lng.toFixed(6)) }; setOutletDraft((current) => ({ ...current, ...next })); try { const place = await findLocation({ lat: next.latitude, lng: next.longitude }); if (place.address) setOutletDraft((current) => ({ ...current, address: place.address, ...next })); } catch (error) { console.error("Could not resolve POS map pin:", error); } }} /></div></div></DialogContent></Dialog>
+    <Dialog open={Boolean(certificateOutlet)} onOpenChange={(open) => !open && !savingCertificate && setCertificateOutlet(null)}><DialogContent className="rounded-[26px] sm:max-w-md"><DialogHeader><DialogTitle className="text-lg font-black">Edit outlet certification</DialogTitle><DialogDescription>Use a valid 14-digit FSSAI number and a future expiry date.</DialogDescription></DialogHeader><div className="space-y-4"><Field label="FSSAI certification number"><input className={inputClass} inputMode="numeric" maxLength={14} value={certificateNumber} onChange={(event) => setCertificateNumber(event.target.value.replace(/\D/g, "").slice(0, 14))} /></Field><Field label="Expiry date"><input className={`${inputClass} ${certificateExpiry && certificateExpiry <= todayISO() ? "border-[#b42332]" : ""}`} type="date" min={tomorrow()} value={certificateExpiry} onChange={(event) => setCertificateExpiry(event.target.value)} />{certificateExpiry && certificateExpiry <= todayISO() && <p role="alert" className="mt-1 text-xs font-semibold text-[#b42332]">Certification expiry date must be a future date.</p>}</Field><DialogFooter><Button type="button" variant="outline" disabled={savingCertificate} onClick={() => setCertificateOutlet(null)}>Cancel</Button><Button type="button" disabled={savingCertificate} onClick={() => void saveCertification()} className="rounded-xl bg-[#155F65]">{savingCertificate ? "Saving…" : "Save certification"}</Button></DialogFooter></div></DialogContent></Dialog>
   </div>;
 }
 
@@ -7089,8 +7277,8 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const [dateMode, setDateMode] = useState<"today" | "tomorrow" | "all" | "custom">(scope === "customer" ? "all" : "today");
   const [customDate, setCustomDate] = useState(todayISO());
   const targetDate = dateMode === "today" ? todayISO() : dateMode === "tomorrow" ? tomorrow() : dateMode === "custom" ? customDate : "";
-  const [stage, setStage] = useState<"All" | "To accept" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed">("All");
-  const stageOf = (order: Order) => order.status === "Scheduled" ? "To accept" : order.status === "Confirmed" || order.status === "Preparing" ? "Preparing" : order.status === "Ready" || order.status === "Ready for pickup" ? "Ready" : order.status === "Out for delivery" ? "Out for delivery" : order.status === "Completed" ? "Completed" : "";
+  const [stage, setStage] = useState<"All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed">("All");
+  const stageOf = (order: Order) => order.status === "Confirmed" || order.status === "Preparing" ? "Preparing" : order.status === "Ready" || order.status === "Ready for pickup" ? "Ready" : order.status === "Out for delivery" ? "Out for delivery" : order.status === "Completed" ? "Completed" : "";
   const dated = targetDate ? baseOrders.filter((item) => item.date === targetDate) : baseOrders;
   const unassigned = (order: Order) => order.mode === "Vendor delivery" && !["Completed", "Cancelled"].includes(order.status) && !state.assignments.some((a) => a.orderId === order.id);
   const orders = (scope === "vendor" || scope === "operations") && stage !== "All" ? dated.filter((item) => stage === "Unassigned" ? unassigned(item) : stageOf(item) === stage) : dated;
@@ -7209,7 +7397,7 @@ function OrdersV4({ session, state, setState, scope, vendor }: { session: DemoSe
   const customerOpenRequirements = scope === "customer" ? state.requirements.filter((item) => item.customerEmail === session.email && item.status !== "Awarded").length : 0;
 
   return <div className="space-y-6"><Heading eyebrow="ORDER JOURNEY" title={scope === "customer" ? "Orders & live tracking" : scope === "vendor" ? "Fulfilment & tracking" : "Platform order control"} body={scope === "vendor" ? "Paid orders remain visible for every future delivery date. Use Today, Tomorrow or a date filter to plan fulfilment and assign an active delivery person." : "Track paid orders, fulfilment status and delivery progress."} action={isLiveSupabaseMode() && scope !== "operations" ? <Button onClick={() => void refreshCommerce()} variant="outline" className="rounded-xl"><RefreshCcw />Refresh orders</Button> : undefined} />    {scope === "customer" ? <div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Paid orders" value={String(baseOrders.length)} icon={Package} tone="green" /><Metric label="Active schedules" value={String(customerSchedules)} icon={CalendarDays} tone="blue" /><Metric label="Open requirements" value={String(customerOpenRequirements)} icon={ListChecks} tone="violet" /><Metric label="Order value" value={money(totalValue)} icon={CreditCard} tone="amber" /></div> : <><div className="sp-mobile-metric-grid grid gap-3 sm:grid-cols-3"><Metric label="Orders in view" value={String(orders.length)} icon={Package} tone="green" /><Metric label="Value in view" value={money(dayValue)} icon={IndianRupee} tone="amber" /><Metric label="All future order value" value={money(totalValue)} icon={CalendarDays} tone="blue" /></div><div className="surface-card flex flex-wrap items-center gap-2 rounded-3xl p-3">{([['today', 'Today'], ['tomorrow', 'Tomorrow'], ['all', 'All dates'], ['custom', 'Choose date']] as const).map(([value, label]) => <button key={value} onClick={() => setDateMode(value)} className={`rounded-xl px-4 py-2 text-sm font-black ${dateMode === value ? "bg-[#155F65] text-white" : "bg-stone-50 text-stone-600"}`}>{label}</button>)}{dateMode === "custom" && <input type="date" value={customDate} onChange={(e) => setCustomDate(e.target.value)} className={`${inputClass} max-w-48`} />}</div></>}
-    {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "To accept", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "To accept" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
+    {(scope === "vendor" || scope === "operations") && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Order stage">{((scope === "vendor" ? ["All", "Preparing", "Ready", "Out for delivery", "Completed"] : ["All", "Preparing", "Out for delivery", "Unassigned", "Completed"]) as ("All" | "Preparing" | "Ready" | "Out for delivery" | "Unassigned" | "Completed")[]).map((name) => { const count = name === "All" ? dated.length : name === "Unassigned" ? dated.filter(unassigned).length : dated.filter((item) => stageOf(item) === name).length; return <button key={name} type="button" role="tab" aria-selected={stage === name} onClick={() => setStage(name)} className={`h-10 rounded-full px-4 text-sm font-semibold ${stage === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name}{name !== "All" || count ? ` · ${count}` : ""}</button>; })}</div>}
     {scope === "customer" && (() => {
       const live = orders.find((o) => o.status === "Out for delivery");
       if (!live) return null;
@@ -10262,8 +10450,38 @@ function DeliverySlotsSection({
       };
     }, [vendors, tab]);
 
+    const [approvingOutletId, setApprovingOutletId] = useState("");
+    async function approveOutlet(targetVendor: Vendor, outlet: VendorOutlet) {
+      setApprovingOutletId(outlet.id);
+      try {
+        const approved = isLiveSupabaseMode()
+          ? await reviewLiveVendorOutlet(outlet.id)
+          : { ...outlet, active: true, open_today: true };
+        setState((current) => ({
+          ...current,
+          vendors: current.vendors.map((item) => item.id === targetVendor.id ? {
+            ...item,
+            outlets: (item.outlets || []).map((saved) => saved.id === outlet.id
+              ? { ...saved, active: approved.active, openToday: approved.open_today }
+              : saved),
+          } : item),
+          audit: [audit(session, "Approved and opened POS outlet", `${targetVendor.businessName} · ${outlet.name}`), ...current.audit],
+        }));
+        toast.success(`${outlet.name} approved and opened`);
+      } catch (error) {
+        toast.error(errorMessage(error, "POS outlet could not be approved"));
+      } finally {
+        setApprovingOutletId("");
+      }
+    }
+
     const tabs = ["All", "Submitted", "Under review", "Changes required"] as const;
-    const shown = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
+    const filtered = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
+    const shown = [...filtered].sort((a, b) => {
+      const aPendingPos = (a.outlets || []).some((o) => o.active === false) ? 1 : 0;
+      const bPendingPos = (b.outlets || []).some((o) => o.active === false) ? 1 : 0;
+      return bPendingPos - aPendingPos;
+    });
     const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
     const agreementDone = picked && agreement?.vendorId === picked.id ? agreement.done : null; // for the vendor shown now; null until it is known
 
@@ -10352,7 +10570,7 @@ function DeliverySlotsSection({
       />
       {vendors.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
         <div className="space-y-3"><div className="flex flex-wrap gap-2" role="tablist" aria-label="Verification status">{tabs.map((name) => <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => { setTab(name); setPickedId(""); }} className={`h-10 rounded-full px-4 text-sm font-semibold ${tab === name ? "bg-[#155F65] text-white" : "bg-white text-[#2F3C3F]"}`}>{name} · {name === "All" ? vendors.length : vendors.filter((vendor) => vendor.verification === name).length}</button>)}</div>
-          {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#eaf5ec] text-[#21683b]" : vendor.verification === "Rejected" ? "bg-[#fdecef] text-[#b42332]" : vendor.verification === "Changes required" ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{vendor.verification}</span></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.category} · {vendor.address}</div></div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
+          {shown.length ? shown.map((vendor) => { const pendingPosCount = (vendor.outlets || []).filter((o) => o.active === false).length; return <button key={vendor.id} type="button" onClick={() => setPickedId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`flex items-center gap-3 w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="size-10 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{vendor.logoUrl ? <img src={vendor.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-sm text-[#155F65]">{vendor.businessName[0] || "V"}</span>}</div><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><b className="truncate">{vendor.businessName}</b><div className="flex shrink-0 items-center gap-1.5">{pendingPosCount > 0 && <span className="rounded-full bg-[#FFF4CF] px-2.5 py-1 text-[11px] font-bold text-[#795900]">{pendingPosCount} POS pending</span>}<span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.verification === "Verified" ? "bg-[#eaf5ec] text-[#21683b]" : vendor.verification === "Rejected" ? "bg-[#fdecef] text-[#b42332]" : vendor.verification === "Changes required" ? "bg-[#FFF4CF] text-[#795900]" : "bg-[#edf3fd] text-[#285fba]"}`}>{vendor.verification}</span></div></div><div className="mt-1 truncate text-xs text-[#55656A]">{vendor.category} · {vendor.address}</div></div></button>; }) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors in this status.</p>}</div>
         {picked && (() => {
           const fssaiDoc = picked.documents?.find((d) => d.documentType === "food_certificate" || (d.documentType as string) === "fssai");
           const effectiveFssaiNumber = (fssaiDoc?.documentNumber && !/^(verified|submitted)$/i.test(fssaiDoc.documentNumber)) ? fssaiDoc.documentNumber : picked.fssaiNumber;
@@ -10361,6 +10579,38 @@ function DeliverySlotsSection({
           return <section className="surface-card h-fit space-y-4 rounded-3xl p-5"><div className="flex flex-wrap items-start justify-between gap-2"><div className="flex items-center gap-3"><div className="size-12 shrink-0 overflow-hidden rounded-2xl border border-stone-200 bg-[#EAF4F2] grid place-items-center">{picked.logoUrl ? <img src={picked.logoUrl} alt="" className="h-full w-full object-cover" /> : <span className="font-black text-lg text-[#155F65]">{picked.businessName[0] || "V"}</span>}</div><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-xl font-semibold">{picked.businessName}</h3>{onOpenVendorProfile && <Button type="button" size="sm" variant="outline" onClick={() => onOpenVendorProfile(picked.id)} className="h-8 rounded-xl text-xs font-bold text-[#155F65]"><Eye className="size-3.5 mr-1 text-[#155F65]" />Preview Store</Button>}<Button type="button" size="sm" variant="outline" onClick={() => setEditingProfileVendor(picked)} className="h-8 rounded-xl text-xs font-bold text-stone-700 bg-white"><Store className="size-3.5 mr-1 text-[#155F65]" />Edit Profile &amp; Branding</Button></div><p className="text-xs text-[#55656A]">{picked.ownerRole || "Proprietor"}: <span className="font-semibold text-stone-800">{picked.ownerName}</span> · {picked.ownerEmail}{picked.phone ? ` · 📞 ${picked.phone}` : ""} · {picked.plan} plan</p>{picked.bio && <p className="mt-1 text-xs text-stone-600 italic">“{picked.bio}”</p>}</div></div><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold">{picked.verification}</span></div>
             <p className="text-xs text-[#55656A]" data-testid="terms-status"><b>Terms accepted:</b> {picked.termsAccepted ? `Yes (v${picked.termsVersion || "1.0"})${picked.termsAcceptedAt ? ` · ${new Date(picked.termsAcceptedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}` : ""}` : picked.termsAccepted === false ? "No" : "Not recorded"}</p>
             <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><BadgeCheck className="size-5" />FSSAI</div><div className="mt-1 break-all text-xs text-[#55656A]">No. {effectiveFssaiNumber || "not given"}</div><div className="text-xs text-[#55656A]">Expires {effectiveExpiryDate || "not given"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><FileCheck2 className="size-5" />Certificate file</div><div className="mt-1 break-all text-xs text-[#55656A]">{effectiveFileName || "No file uploaded"}</div></div><div className="rounded-2xl bg-white p-4 text-sm"><div className="flex items-center gap-2 font-semibold"><Truck className="size-5" />Service</div><div className="mt-1 text-xs text-[#55656A]">{[picked.delivery && "Delivery", picked.pickup && "Pickup"].filter(Boolean).join(" + ") || "No mode set"} · {picked.radiusKm} km radius</div></div></div>
+            {(picked.outlets || []).length > 0 && (
+              <div className="space-y-2 rounded-2xl bg-white p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#55656A]">POS / Outlets ({(picked.outlets || []).length})</span>
+                  {(picked.outlets || []).some((o) => o.active === false) && (
+                    <span className="rounded-full bg-[#FFF4CF] px-2.5 py-0.5 text-[11px] font-bold text-[#795900]">Awaiting approval</span>
+                  )}
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {[...(picked.outlets || [])].sort((a, b) => Number(a.active === false ? 0 : 1) - Number(b.active === false ? 0 : 1)).map((outlet) => (
+                    <div key={outlet.id} className={`rounded-2xl border p-3 text-xs ${outlet.active === false ? "border-amber-200 bg-amber-50/70" : "border-stone-200 bg-stone-50/60"}`}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <b className="text-sm text-stone-900">{outlet.name}</b>
+                          <p className="mt-0.5 text-stone-600">{outlet.address}</p>
+                          <p className="mt-1 text-stone-500">Radius: {outlet.radiusKm} km</p>
+                          <p className="mt-1 text-stone-600">FSSAI: {outlet.certificateNumber || "Not added"} · Expires: {outlet.certificateExpiry || "Not set"}</p>
+                          <p className="mt-0.5 truncate text-stone-500" title={outlet.certificateName || ""}>File: {outlet.certificateName || "No file uploaded"}</p>
+                        </div>
+                        {outlet.active === false ? (
+                          <Button type="button" size="sm" disabled={Boolean(approvingOutletId)} onClick={() => void approveOutlet(picked, outlet)} className="shrink-0 rounded-xl bg-[#155F65] text-xs">
+                            <Check className="size-3.5" />{approvingOutletId === outlet.id ? "Approving…" : "Approve & open"}
+                          </Button>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-[#eaf5ec] px-2.5 py-0.5 text-[11px] font-semibold text-[#21683b]">Active</span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#55656A]">Document Verification Checklist</span>
