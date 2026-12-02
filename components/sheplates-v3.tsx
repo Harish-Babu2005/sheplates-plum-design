@@ -3077,24 +3077,52 @@ function Marketplace({
   const [refreshing, setRefreshing] = useState(false);
   const [diagnostics, setDiagnostics] = useState<MarketplaceDiagnostics | null>(null);
   const [catalogueError, setCatalogueError] = useState("");
-  const [maxPrice, setMaxPrice] = useState(profile.agentMemory?.lastBudget || 0);
-  const [maxCalories, setMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
-  const [minProtein, setMinProtein] = useState(profile.agentMemory?.minProtein || 0);
-  const [dietary, setDietary] = useState("All");
-  const [fulfilment, setFulfilment] = useState("All");
-  const [sortBy, setSortBy] = useState("Recommended");
-  const [deliveryDate, setDeliveryDate] = useState(tomorrow());
-  const [periodDays, setPeriodDays] = useState(1);
+  const filterStorageKey = `sheplates_marketplace_filters_${session.email}`;
+  const savedFilters = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.sessionStorage.getItem(filterStorageKey);
+      return raw ? (JSON.parse(raw) as {
+        maxPrice?: number;
+        maxCalories?: number;
+        minProtein?: number;
+        dietary?: string;
+        fulfilment?: string;
+        sortBy?: string;
+        deliveryDate?: string;
+        periodDays?: number;
+      }) : null;
+    } catch {
+      return null;
+    }
+  }, [filterStorageKey]);
+  const initialMaxPrice = savedFilters?.maxPrice ?? (profile.agentMemory?.lastBudget || 0);
+  const initialMaxCalories = savedFilters?.maxCalories ?? (profile.agentMemory?.calorieTarget || 0);
+  const initialMinProtein = savedFilters?.minProtein ?? (profile.agentMemory?.minProtein || 0);
+  const initialDietary = savedFilters?.dietary ?? "All";
+  const initialFulfilment = savedFilters?.fulfilment ?? "All";
+  const initialSortBy = savedFilters?.sortBy ?? "Recommended";
+  const initialDeliveryDate = savedFilters?.deliveryDate && savedFilters.deliveryDate >= tomorrow() ? savedFilters.deliveryDate : tomorrow();
+  const initialPeriodDays = savedFilters?.periodDays ?? 1;
+
+  const [maxPrice, setMaxPrice] = useState(initialMaxPrice);
+  const [maxCalories, setMaxCalories] = useState(initialMaxCalories);
+  const [minProtein, setMinProtein] = useState(initialMinProtein);
+  const [dietary, setDietary] = useState(initialDietary);
+  const [fulfilment, setFulfilment] = useState(initialFulfilment);
+  const [sortBy, setSortBy] = useState(initialSortBy);
+  const [deliveryDate, setDeliveryDate] = useState(initialDeliveryDate);
+  const [periodDays, setPeriodDays] = useState(initialPeriodDays);
 
   const [draftCategory, setDraftCategory] = useState(category);
-  const [draftMaxPrice, setDraftMaxPrice] = useState(profile.agentMemory?.lastBudget || 0);
-  const [draftMaxCalories, setDraftMaxCalories] = useState(profile.agentMemory?.calorieTarget || 0);
-  const [draftMinProtein, setDraftMinProtein] = useState(profile.agentMemory?.minProtein || 0);
-  const [draftDietary, setDraftDietary] = useState("All");
-  const [draftFulfilment, setDraftFulfilment] = useState("All");
-  const [draftSortBy, setDraftSortBy] = useState("Recommended");
-  const [draftDeliveryDate, setDraftDeliveryDate] = useState(tomorrow());
-  const [draftPeriodDays, setDraftPeriodDays] = useState(1);
+  const [draftMaxPrice, setDraftMaxPrice] = useState(initialMaxPrice);
+  const [draftMaxCalories, setDraftMaxCalories] = useState(initialMaxCalories);
+  const [draftMinProtein, setDraftMinProtein] = useState(initialMinProtein);
+  const [draftDietary, setDraftDietary] = useState(initialDietary);
+  const [draftFulfilment, setDraftFulfilment] = useState(initialFulfilment);
+  const [draftSortBy, setDraftSortBy] = useState(initialSortBy);
+  const [draftDeliveryDate, setDraftDeliveryDate] = useState(initialDeliveryDate);
+  const [draftPeriodDays, setDraftPeriodDays] = useState(initialPeriodDays);
   const [dateFilterError, setDateFilterError] = useState("");
 
   useEffect(() => {
@@ -3126,6 +3154,23 @@ function Marketplace({
     setSortBy(draftSortBy);
     setDeliveryDate(draftDeliveryDate);
     setPeriodDays(draftPeriodDays);
+    try {
+      window.sessionStorage.setItem(
+        filterStorageKey,
+        JSON.stringify({
+          maxPrice: draftMaxPrice,
+          maxCalories: draftMaxCalories,
+          minProtein: draftMinProtein,
+          dietary: draftDietary,
+          fulfilment: draftFulfilment,
+          sortBy: draftSortBy,
+          deliveryDate: draftDeliveryDate,
+          periodDays: draftPeriodDays,
+        }),
+      );
+    } catch {
+      // ignore storage errors
+    }
     setFiltersOpen(false);
     toast.success("Filters applied");
   }
@@ -3133,6 +3178,11 @@ function Marketplace({
   function clearAllFilters(clearQueryToo = false) {
     const defDate = tomorrow();
     setDateFilterError("");
+    try {
+      window.sessionStorage.removeItem(filterStorageKey);
+    } catch {
+      // ignore storage errors
+    }
     setDraftCategory("All");
     setDraftMaxPrice(0);
     setDraftMaxCalories(0);
@@ -8063,7 +8113,7 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
     <p className="rounded-2xl bg-[#edf3fd] p-3 text-xs font-medium text-[#285fba]">Need a change before the kitchen accepts? Contact Support with your order number: 9600037836 (9:30 AM to 7 PM).</p>
     <div className="flex flex-wrap justify-center gap-2"><Button onClick={() => { close(); onPaid?.(); }}>Track my order</Button><Button variant="secondary" onClick={() => close()}>Back to home</Button></div></DialogContent></Dialog>;
 
-  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay Test Mode. All test payment methods (UPI, Cards, Net banking) are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && close()}><DialogContent className="rounded-[28px] sm:max-w-md"><DialogHeader><DialogTitle className="text-xl font-black">Pay for {order.id}</DialogTitle><DialogDescription>{isLive ? "Secure checkout powered by Razorpay. UPI, Cards, and Net banking are supported." : "Simulated secure checkout for this environment. Confirming here records a real transaction and schedules the vendor payout — no external gateway is charged."}</DialogDescription></DialogHeader>
     <div className="space-y-4">
       <div className="rounded-2xl bg-[#EEF2F2] p-4 text-sm space-y-1">
         <Review label="Order" value={order.description} />
@@ -8086,7 +8136,6 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
         <Review label="Amount payable" value={money(order.totalAmount ?? order.total)} />
       </div>
       {!isLive && <div><div className="mb-2 text-xs font-black uppercase tracking-widest text-stone-500">Demo Mode Simulated Payment</div><div className="grid grid-cols-3 gap-2">{(["UPI", "Card", "Net banking"] as const).map((item) => <button type="button" key={item} onClick={() => setMethod(item)} className={`h-11 rounded-full text-sm font-semibold ${method === item ? "bg-[#155F65] text-white" : "bg-[#EEF2F2] text-[#2F3C3F]"}`}>{item}</button>)}</div></div>}
-      {isLive && <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 flex items-center gap-2"><CreditCard className="size-4 shrink-0 text-emerald-600" /><span>Test Mode: Complete payment securely using Razorpay standard checkout popup.</span></div>}
       <Button onClick={() => void pay()} disabled={busy} className="h-12 w-full"><CreditCard />{busy ? (isLive ? "Opening Razorpay…" : "Processing…") : (isLive ? `Pay ${money(order.total)} with Razorpay` : `Pay ${money(order.total)}`)}</Button>
       <p className="rounded-2xl bg-[#FFF4CF] p-3 text-xs font-medium text-[#795900]">Payments are processed securely. Sheplates never stores your card or UPI details.</p><p className="text-[11px] leading-5 text-stone-400">A {PLATFORM_COMMISSION_PERCENT}% platform commission is retained; the rest is scheduled to reach the vendor {PAYOUT_CYCLE_DAYS} days after collection.</p>
     </div>
