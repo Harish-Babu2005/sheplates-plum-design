@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { errorMessage } from "@/lib/error-message";
 import { getAccessToken, normalizeWhatsAppNumber, uploadLiveCertificate } from "@/lib/supabase";
 import { fssaiFieldProblem, phoneFieldProblem, normalizeIndianMobile } from "@/lib/vendor-compliance";
@@ -252,8 +253,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       request.append("description", form.description);
       request.append("locality", form.locality);
       request.append("address", form.address);
-      request.append("latitude", String(Number(form.latitude)));
-      request.append("longitude", String(Number(form.longitude)));
+      const latNum = form.latitude.trim() !== "" && Number.isFinite(Number(form.latitude)) ? Number(form.latitude) : 0;
+      const lngNum = form.longitude.trim() !== "" && Number.isFinite(Number(form.longitude)) ? Number(form.longitude) : 0;
+      request.append("latitude", String(latNum));
+      request.append("longitude", String(lngNum));
       request.append("serviceRadiusKm", String(Number(form.radius)));
       request.append("contactName", form.contactName);
       request.append("contactPhone", contactPhone);
@@ -599,11 +602,50 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           updateForm("latitude", "");
           updateForm("longitude", "");
         }} className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold md:col-span-2">Address<textarea value={form.address} onChange={(event) => {
-          updateForm("address", event.target.value);
-          updateForm("latitude", "");
-          updateForm("longitude", "");
-        }} className={inputClass} /></label>
+        <div className="grid content-start gap-2 text-xs font-bold md:col-span-2">
+          <label className="grid content-start gap-1">
+            Address
+            <textarea
+              value={form.address}
+              onChange={(event) => {
+                updateForm("address", event.target.value);
+                updateForm("latitude", "");
+                updateForm("longitude", "");
+              }}
+              className={inputClass}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const trimmed = form.address.trim();
+                if (!trimmed) {
+                  toast.error("Please enter an address first.");
+                  return;
+                }
+                if (!form.latitude.trim() || !form.longitude.trim()) {
+                  try {
+                    const q = [trimmed, form.locality.trim()].filter(Boolean).join(", ");
+                    const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+                    const place = (await res.json()) as { latitude?: number; longitude?: number };
+                    if (res.ok && Number.isFinite(place.latitude) && Number.isFinite(place.longitude)) {
+                      updateForm("latitude", String(place.latitude));
+                      updateForm("longitude", String(place.longitude));
+                    }
+                  } catch {
+                    // Coordinates are optional; saving address proceeds even if geocode fails
+                  }
+                }
+                setNotice("Address Saved");
+                toast.success("Address Saved");
+              }}
+              className="inline-flex items-center justify-center rounded-xl bg-[#155F65] px-4 py-2 text-xs font-black text-white transition hover:bg-[#0F4A4F]"
+            >
+              Save address
+            </button>
+          </div>
+        </div>
         <P0VendorLocationPicker
           address={form.address}
           locality={form.locality}
@@ -614,25 +656,30 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
             updateForm("address", place.address);
             updateForm("latitude", String(place.latitude));
             updateForm("longitude", String(place.longitude));
-            setNotice(`Vendor pin saved: ${place.address}`);
+            setNotice("Address Saved");
+            toast.success("Address Saved");
           }}
         />
-        <label className="grid content-start text-xs font-bold">Latitude<input required type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} className={inputClass} /></label>
-        <label className="grid content-start text-xs font-bold">Longitude<input required type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} className={inputClass} /></label>
+        <label className="grid content-start text-xs font-bold">Latitude (optional)<input type="number" step="any" min="-90" max="90" value={form.latitude} onChange={(event) => updateForm("latitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
+        <label className="grid content-start text-xs font-bold">Longitude (optional)<input type="number" step="any" min="-180" max="180" value={form.longitude} onChange={(event) => updateForm("longitude", event.target.value)} placeholder="Optional" className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Service radius (km)<input required type="number" step="0.5" min="0.5" max="100" value={form.radius} onChange={(event) => updateForm("radius", event.target.value)} className={inputClass} /></label>
         <label className="grid content-start text-xs font-bold">Operating duration (hours/day)<input required type="number" min="1" max="24" value={form.durationHours} onChange={(event) => updateForm("durationHours", event.target.value)} className={inputClass} /></label>
         <div className="grid content-start gap-1 text-xs font-bold">
           <span>Shop image (optional)</span>
           {shopImage ? (
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
-              <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{shopImage.name}</span>
-              <span className="shrink-0 font-mono text-[10px] text-stone-500">{(shopImage.size / 1024).toFixed(0)} KB</span>
-              <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                Replace
-                <input ref={shopImageInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0) { setShopImageError("The selected image is empty (0 bytes)."); return; } if (!["image/png","image/jpeg","image/webp"].includes(f.type)) { setShopImageError("Choose a PNG, JPG or WebP image."); return; } if (f.size > 10*1024*1024) { setShopImageError("Image must be under 10 MB."); return; } setShopImage(f); setShopImageError(""); event.target.value = ""; }} />
-              </label>
-              <button type="button" aria-label="Remove shop image" onClick={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+            <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+              <div className="flex items-center gap-2">
+                <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
+                <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{shopImage.name}</span>
+                <span className="shrink-0 font-mono text-[10px] text-stone-500">{(shopImage.size / 1024).toFixed(0)} KB</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                  Replace
+                  <input ref={shopImageInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0) { setShopImageError("The selected image is empty (0 bytes)."); return; } if (!["image/png","image/jpeg","image/webp"].includes(f.type)) { setShopImageError("Choose a PNG, JPG or WebP image."); return; } if (f.size > 10*1024*1024) { setShopImageError("Image must be under 10 MB."); return; } setShopImage(f); setShopImageError(""); event.target.value = ""; }} />
+                </label>
+                <button type="button" aria-label="Remove shop image" onClick={() => { setShopImage(null); setShopImageError(""); if (shopImageInput.current) shopImageInput.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+              </div>
             </div>
           ) : (
             <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
@@ -688,15 +735,19 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
         <div className="grid content-start gap-1 text-xs font-bold">
           <span>Certificate file (PDF only)</span>
           {certificate ? (
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5">
-              <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
-              <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{certificate.name}</span>
-              <span className="shrink-0 font-mono text-[10px] text-stone-500">{(certificate.size / 1024).toFixed(0)} KB</span>
-              <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
-                Replace
-                <input ref={certInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setCertError("The selected PDF file is empty (0 bytes)."); return; } if (f.type !== "application/pdf") { setCertError("Only PDF files are accepted."); return; } if (f.size > 10*1024*1024) { setCertError("File must be under 10 MB."); return; } setCertificate(f); setCertError(""); event.target.value = ""; }} />
-              </label>
-              <button type="button" aria-label="Remove certificate" onClick={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+            <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+              <div className="flex items-center gap-2">
+                <span className="grid size-5 place-items-center rounded-full bg-emerald-600 text-white shrink-0">✓</span>
+                <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{certificate.name}</span>
+                <span className="shrink-0 font-mono text-[10px] text-stone-500">{(certificate.size / 1024).toFixed(0)} KB</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                  Replace
+                  <input ref={certInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={(event) => { const f = event.target.files?.[0]; if (!f) return; if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setCertError("The selected PDF file is empty (0 bytes)."); return; } if (f.type !== "application/pdf") { setCertError("Only PDF files are accepted."); return; } if (f.size > 10*1024*1024) { setCertError("File must be under 10 MB."); return; } setCertificate(f); setCertError(""); event.target.value = ""; }} />
+                </label>
+                <button type="button" aria-label="Remove certificate" onClick={() => { setCertificate(null); setCertError(""); if (certInputRef.current) certInputRef.current.value = ""; }} className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50">Remove</button>
+              </div>
             </div>
           ) : (
             <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-2.5 transition hover:border-[#155F65]">
