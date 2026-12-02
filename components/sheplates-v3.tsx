@@ -2766,8 +2766,6 @@ function VendorOnboarding({ session, setState, onLogout, operationsCreated = fal
     const lng = Number.isFinite(form.lng) ? form.lng! : 80.2707;
     const delivery = form.delivery || (!form.delivery && !form.pickup);
     const pickup = form.pickup;
-    if (!termsAccepted) { setStep(4); focus(null, "vendor-terms-checkbox"); }
-    if (!termsAccepted) return toast.error("Accept the Vendor Terms and Conditions to submit");
     if (operationsCreated && invite && !/^\S+@\S+\.\S+$/.test(inviteEmail.trim())) return toast.error("Enter the email address the invitation should go to.");
     setBusy(true);
     let vendorId = id("VEN");
