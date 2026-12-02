@@ -500,23 +500,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
       </div>
     </section>
 
-    <section aria-label="Terms and Conditions" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div><div className="flex items-center gap-2"><h3 className="text-base font-black text-[#202827]">Terms &amp; Conditions</h3><span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[10px] font-bold text-stone-700">Version {VENDOR_TERMS_VERSION}</span></div><p className="mt-1 text-xs text-stone-500">Review the Sheplates Vendor Terms &amp; Conditions before completing onboarding.</p></div>
-        <Button type="button" variant="outline" size="sm" onClick={() => setTermsOpen(true)} className="shrink-0 rounded-xl border-stone-300 bg-white font-bold"><FileText className="size-4 text-[#155F65]" />View Terms &amp; Conditions</Button>
-      </div>
-      <div className="mt-4 flex items-start gap-3 border-t border-stone-200 pt-4">
-        <input type="checkbox" id="vendor-terms-checkbox" checked={p.termsAccepted} onChange={(event) => p.setTermsAccepted(event.target.checked)} className="mt-1 size-5 shrink-0 cursor-pointer rounded accent-[#155F65]" />
-        <label htmlFor="vendor-terms-checkbox" className="cursor-pointer select-none text-sm font-medium leading-relaxed text-[#202827]">I have read and agree to the <button type="button" onClick={(event) => { event.preventDefault(); setTermsOpen(true); }} className="font-bold text-[#155F65] underline hover:text-[#0F4A4F]">Sheplates Vendor Terms &amp; Conditions</button>. I understand my application is reviewed by Operations before my store goes live.</label>
-      </div>
-      <div className="mt-4 rounded-2xl bg-[#EEF7F4] p-4 text-sm leading-6 text-[#2F3C3F]" data-testid="agreement-next-step">
+    <section aria-label="Partnership Agreement" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6">
+      <div className="rounded-2xl bg-[#EEF7F4] p-4 text-sm leading-6 text-[#2F3C3F]" data-testid="agreement-next-step">
         <b>Next: sign your Partnership Agreement.</b> After you submit, you will sign the Vendor Partnership Agreement and these Terms from your Verification page, either <b>online</b> (two minutes) or by <b>downloading, signing by hand and uploading</b> a scan or photo. Operations approves your store once both are signed.
         <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[#155F65]"><a href={AGREEMENT_DOCUMENTS[0].url} target="_blank" rel="noreferrer" className="underline">Read the Vendor Partnership Agreement</a><a href={AGREEMENT_DOCUMENTS[0].url} download className="underline">Download it</a></div>
       </div>
     </section>
 
     <PdfPreviewDialog doc={preview} onClose={() => setPreview(null)} />
-    <TermsViewerDialog open={termsOpen} onClose={() => setTermsOpen(false)} onAccept={() => { p.setTermsAccepted(true); setTermsOpen(false); toast.success("Terms & Conditions accepted"); }} />
   </div>;
 }
 
