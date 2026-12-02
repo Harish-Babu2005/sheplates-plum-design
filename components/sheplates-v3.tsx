@@ -10293,13 +10293,48 @@ function DeliverySlotsSection({
     const list = state.vendors.filter((vendor) => vendor.vendorKind !== "p0_connect");
     const [pickId, setPickId] = useState("");
     const [onlyOpen, setOnlyOpen] = useState(false);
-    const shown = onlyOpen ? list.filter((vendor) => vendor.openToday) : list;
+    const [searchInput, setSearchInput] = useState("");
+    const [searchQuery, setSearchQuery] = useState("");
+    const q = searchQuery.trim().toLowerCase();
+    const baseList = onlyOpen ? list.filter((vendor) => vendor.openToday) : list;
+    const shown = q
+      ? baseList.filter((vendor) =>
+          vendor.businessName.toLowerCase().includes(q) ||
+          (vendor.address || "").toLowerCase().includes(q) ||
+          (vendor.category || "").toLowerCase().includes(q) ||
+          (vendor.ownerName || "").toLowerCase().includes(q)
+        )
+      : baseList;
     const picked = shown.find((vendor) => vendor.id === pickId) || shown[0];
     return <div className="space-y-5">
       <Heading eyebrow="VENDOR COVERAGE" title="Store and radius" body="See every vendor's store pin and fix a wrong pin or radius on their behalf. Every change is written to the audit log with your name." />
       {list.length ? <div className="grid gap-5 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
-        <div className="space-y-3"><div className="flex flex-wrap gap-2"><button type="button" onClick={() => setOnlyOpen(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setOnlyOpen(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday).length}</button></div>
-          {shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="flex items-start justify-between gap-2"><b>{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#EEF2F2] text-[#55656A]"}`}>{vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[#55656A]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>)}</div>
+        <div className="space-y-3">
+          <form onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput); setPickId(""); }} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => { const val = e.target.value; setSearchInput(val); setSearchQuery(val); }}
+                placeholder="Search vendors..."
+                aria-label="Search vendors"
+                className={`${inputClass} pr-8`}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => { setSearchInput(""); setSearchQuery(""); setPickId(""); }}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="size-4" />
+                </button>
+              )}
+            </div>
+            <Button type="submit" className="h-11 shrink-0 rounded-xl bg-[#155F65]"><Search className="size-4" />Search</Button>
+          </form>
+          <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setOnlyOpen(false)} className={`h-10 rounded-full px-4 text-sm font-semibold ${!onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>All vendors · {list.length}</button><button type="button" onClick={() => setOnlyOpen(true)} className={`h-10 rounded-full px-4 text-sm font-semibold ${onlyOpen ? "bg-[#155F65] text-white" : "bg-white"}`}>Open today · {list.filter((vendor) => vendor.openToday).length}</button></div>
+          {shown.length ? shown.map((vendor) => <button key={vendor.id} type="button" onClick={() => setPickId(vendor.id)} aria-pressed={picked?.id === vendor.id} className={`block w-full rounded-3xl bg-white p-4 text-left ${picked?.id === vendor.id ? "ring-2 ring-[#155F65]" : "ring-1 ring-[#DDE3E4]"}`}><div className="flex items-start justify-between gap-2"><b>{vendor.businessName}</b><span className={`rounded-full px-3 py-1 text-xs font-semibold ${vendor.openToday ? "bg-[#eaf5ec] text-[#21683b]" : "bg-[#EEF2F2] text-[#55656A]"}`}>{vendor.openToday ? "Open today" : "Closed"}</span></div><div className="mt-1 text-xs text-[#55656A]">{vendor.address || "Address not provided"} · {vendor.radiusKm} km</div></button>) : <p className="rounded-3xl bg-white p-4 text-sm text-[#55656A]">No vendors match &ldquo;{searchQuery}&rdquo;.</p>}</div>
         {picked && <OperationsVendorRadius key={picked.id} vendor={picked} session={session} setState={setState} />}
       </div> : <Empty icon={Store} title="No vendors yet" body="Vendors appear here once they have a store pin." />}
     </div>;
