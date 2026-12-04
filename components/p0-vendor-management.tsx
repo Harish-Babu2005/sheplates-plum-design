@@ -55,6 +55,7 @@ type P0Vendor = {
 
 type VendorDocument = {
   vendor_id: string;
+  document_type?: string | null;
   document_number: string | null;
   expiry_date: string | null;
   verification_status: string;
@@ -133,16 +134,22 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
     fssaiNumber: "", expiryDate: "",
   });
   const [certificate, setCertificate] = useState<File | null>(null);
+  const [idProof, setIdProof] = useState<File | null>(null);
+  const [addressProof, setAddressProof] = useState<File | null>(null);
   const [otherCategory, setOtherCategory] = useState("");
   const [shopImage, setShopImage] = useState<File | null>(null);
   const shopImageInput = useRef<HTMLInputElement>(null);
   const certInputRef = useRef<HTMLInputElement>(null);
+  const idProofInputRef = useRef<HTMLInputElement>(null);
+  const addressProofInputRef = useRef<HTMLInputElement>(null);
   // Per-field inline validation errors (kept even after submit so the user sees what to fix)
   const [phoneError, setPhoneError] = useState("");
   const [waError, setWaError] = useState("");
   const [fssaiError, setFssaiError] = useState("");
   const [expiryError, setExpiryError] = useState("");
   const [certError, setCertError] = useState("");
+  const [idProofError, setIdProofError] = useState("");
+  const [addressProofError, setAddressProofError] = useState("");
   const [shopImageError, setShopImageError] = useState("");
   const [upgrade, setUpgrade] = useState<Record<string, { email: string; planCode: string }>>({});
   const [certificateInputs, setCertificateInputs] = useState<Record<string, { number: string; expiry: string; file: File | null }>>({});
@@ -174,7 +181,10 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
 
   const latestDocuments = useMemo(() => {
     const map = new Map<string, VendorDocument>();
-    for (const document of documents) if (!map.has(document.vendor_id)) map.set(document.vendor_id, document);
+    for (const document of documents) {
+      if (document.document_type && document.document_type !== "food_certificate") continue;
+      if (!map.has(document.vendor_id)) map.set(document.vendor_id, document);
+    }
     return map;
   }, [documents]);
 
@@ -201,14 +211,18 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       ? "This certificate has expired. Use a date that is today or later."
       : null;
     const certMissing = form.fssaiRequired && !certificate ? "Upload the FSSAI certificate PDF to continue." : null;
+    const idProofMissing = !idProof ? "Upload the owner ID proof PDF to continue." : null;
+    const addressProofMissing = !addressProof ? "Upload the owner address proof PDF to continue." : null;
 
     setPhoneError(phoneProblem ?? "");
     setWaError(waProblem ?? "");
     setFssaiError(fssaiProblem ?? "");
     setExpiryError(expiredProblem ?? "");
     if (certMissing) setCertError(certMissing);
+    if (idProofMissing) setIdProofError(idProofMissing);
+    if (addressProofMissing) setAddressProofError(addressProofMissing);
 
-    if (phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing) return;
+    if (phoneProblem || waProblem || fssaiProblem || expiredProblem || certMissing || idProofMissing || addressProofMissing) return;
 
     // Certificate file type / size checks
     if (certificate) {
@@ -264,6 +278,8 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       request.append("durationHours", form.durationHours);
       request.append("fssaiRequired", String(form.fssaiRequired));
       if (shopImage) request.append("shopImage", shopImage);
+      if (idProof) request.append("idProof", idProof);
+      if (addressProof) request.append("addressProof", addressProof);
       const result = await p0Request<{ vendorId: string }>("create", request);
       createdVendorId = result.vendorId;
       if (form.fssaiRequired && certificate) {
@@ -276,11 +292,15 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
       }
       setNotice("P0 vendor saved as pending, inactive and hidden until authorized approval.");
       setCertificate(null);
+      setIdProof(null);
+      setAddressProof(null);
       setShopImage(null);
       if (shopImageInput.current) shopImageInput.current.value = "";
       if (certInputRef.current) certInputRef.current.value = "";
+      if (idProofInputRef.current) idProofInputRef.current.value = "";
+      if (addressProofInputRef.current) addressProofInputRef.current.value = "";
       setOtherCategory("");
-      setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError(""); setShopImageError("");
+      setPhoneError(""); setWaError(""); setFssaiError(""); setExpiryError(""); setCertError(""); setIdProofError(""); setAddressProofError(""); setShopImageError("");
       setForm({
         name: "", category: "", description: "", locality: "", address: "",
         latitude: "", longitude: "", radius: "5", contactName: "", contactPhone: "",
@@ -759,13 +779,142 @@ export function P0VendorManagement({ role }: { role: "operations" | "admin" }) {
           {certError && <p role="alert" className="text-xs font-semibold text-red-600">{certError}</p>}
         </div>
       </div>}
-      {(phoneError || waError || fssaiError || expiryError || certError) && (
+      {(phoneError || waError || fssaiError || expiryError || certError || idProofError || addressProofError) && (
         <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
           Correct the highlighted fields above before creating the vendor.
         </p>
       )}
+      <fieldset className="mt-4 rounded-2xl border border-stone-200 bg-white/80 p-4">
+        <legend className="px-2 text-sm font-bold text-stone-900">
+          Owner documents <span className="text-red-600">*</span>
+        </legend>
+        <p className="text-xs leading-5 text-stone-600">
+          Required for every Connect vendor. They are kept on the vendor record and are not shown to customers.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="grid content-start gap-1 text-xs font-bold">
+            <span>ID proof (PDF)</span>
+            {idProof ? (
+              <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+                <div className="flex items-center gap-2">
+                  <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
+                  <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{idProof.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-stone-500">{(idProof.size / 1024).toFixed(0)} KB</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                    Replace
+                    <input
+                      ref={idProofInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="sr-only"
+                      onChange={(event) => {
+                        const f = event.target.files?.[0];
+                        if (!f) return;
+                        if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setIdProofError("The selected PDF file is empty (0 bytes)."); return; }
+                        if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) { setIdProofError("Only PDF files are accepted."); return; }
+                        if (f.size > 10 * 1024 * 1024) { setIdProofError("File must be under 10 MB."); return; }
+                        setIdProof(f); setIdProofError(""); event.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-label="Remove ID proof"
+                    onClick={() => { setIdProof(null); setIdProofError(""); if (idProofInputRef.current) idProofInputRef.current.value = ""; }}
+                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="mt-1 flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-stone-300 bg-white px-3 py-3 text-center transition hover:border-[#155F65]">
+                <span className="text-stone-400">↑</span>
+                <span className="font-normal text-stone-600">PDF only · max 10 MB</span>
+                <input
+                  ref={idProofInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const f = event.target.files?.[0] || null;
+                    if (!f) return;
+                    if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setIdProofError("The selected PDF file is empty (0 bytes)."); return; }
+                    if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) { setIdProofError("Only PDF files are accepted."); return; }
+                    if (f.size > 10 * 1024 * 1024) { setIdProofError("File must be under 10 MB."); return; }
+                    setIdProof(f); setIdProofError(""); event.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+            {idProofError && <p role="alert" className="text-xs font-semibold text-red-600">{idProofError}</p>}
+          </div>
+
+          <div className="grid content-start gap-1 text-xs font-bold">
+            <span>Address proof (PDF)</span>
+            {addressProof ? (
+              <div className="mt-1 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+                <div className="flex items-center gap-2">
+                  <span className="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-600 text-white">✓</span>
+                  <span className="min-w-0 flex-1 truncate font-semibold text-emerald-800">{addressProof.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-stone-500">{(addressProof.size / 1024).toFixed(0)} KB</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50">
+                    Replace
+                    <input
+                      ref={addressProofInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="sr-only"
+                      onChange={(event) => {
+                        const f = event.target.files?.[0];
+                        if (!f) return;
+                        if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setAddressProofError("The selected PDF file is empty (0 bytes)."); return; }
+                        if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) { setAddressProofError("Only PDF files are accepted."); return; }
+                        if (f.size > 10 * 1024 * 1024) { setAddressProofError("File must be under 10 MB."); return; }
+                        setAddressProof(f); setAddressProofError(""); event.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    aria-label="Remove address proof"
+                    onClick={() => { setAddressProof(null); setAddressProofError(""); if (addressProofInputRef.current) addressProofInputRef.current.value = ""; }}
+                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="mt-1 flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-stone-300 bg-white px-3 py-3 text-center transition hover:border-[#155F65]">
+                <span className="text-stone-400">↑</span>
+                <span className="font-normal text-stone-600">PDF only · max 10 MB</span>
+                <input
+                  ref={addressProofInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const f = event.target.files?.[0] || null;
+                    if (!f) return;
+                    if (f.size <= 0 || /^blank[._-]/i.test(f.name)) { setAddressProofError("The selected PDF file is empty (0 bytes)."); return; }
+                    if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) { setAddressProofError("Only PDF files are accepted."); return; }
+                    if (f.size > 10 * 1024 * 1024) { setAddressProofError("File must be under 10 MB."); return; }
+                    setAddressProof(f); setAddressProofError(""); event.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+            {addressProofError && <p role="alert" className="text-xs font-semibold text-red-600">{addressProofError}</p>}
+          </div>
+        </div>
+      </fieldset>
       <button
-        disabled={busy || Boolean(phoneError || waError || fssaiError || expiryError || certError)}
+        disabled={busy || Boolean(phoneError || waError || fssaiError || expiryError || certError || idProofError || addressProofError)}
         className="mt-4 h-12 w-full rounded-full bg-[#155F65] px-5 text-sm font-bold text-white disabled:opacity-50"
       >
         {busy ? "Saving…" : "Create pending P0 vendor"}

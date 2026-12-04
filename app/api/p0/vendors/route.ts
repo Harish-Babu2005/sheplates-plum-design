@@ -171,7 +171,7 @@ export async function GET(request: Request) {
     const ids = (vendors || []).map((vendor) => vendor.id);
     const [{ data: documents, error: documentsError }, { data: invitations, error: invitationsError }] = await Promise.all([
       ids.length
-        ? ctx.admin.from("vendor_documents").select("id,vendor_id,document_number,expiry_date,verification_status,storage_path").in("vendor_id", ids).eq("document_type", "food_certificate").order("created_at", { ascending: false })
+        ? ctx.admin.from("vendor_documents").select("id,vendor_id,document_type,document_number,expiry_date,verification_status,storage_path").in("vendor_id", ids).in("document_type", ["food_certificate", "government_id", "address_proof"]).order("created_at", { ascending: false })
         : Promise.resolve({ data: [], error: null }),
       ids.length
         ? ctx.admin.from("p0_upgrade_invitations").select("id,vendor_id,invited_email,status,expires_at,created_at,plan_id").in("vendor_id", ids).order("created_at", { ascending: false })
@@ -217,6 +217,8 @@ export async function POST(request: Request) {
     if (!ctx) return NextResponse.json({ error: "Sign in with an authorized Operations or Super Admin account." }, { status: 401 });
     let body: Record<string, unknown>;
     let shopImage: File | null = null;
+    let idProof: File | null = null;
+    let addressProof: File | null = null;
     if (request.headers.get("content-type")?.includes("multipart/form-data")) {
       const form = await request.formData();
       const imageValue = form.get("shopImage");
@@ -224,7 +226,17 @@ export async function POST(request: Request) {
         if (!(imageValue instanceof File)) return NextResponse.json({ error: "Choose a valid shop image file." }, { status: 400 });
         if (imageValue.size > 0) shopImage = imageValue;
       }
-      body = Object.fromEntries([...form.entries()].filter(([key]) => key !== "shopImage"));
+      const idProofValue = form.get("idProof");
+      if (idProofValue !== null) {
+        if (!(idProofValue instanceof File)) return NextResponse.json({ error: "Choose a valid ID proof PDF file." }, { status: 400 });
+        if (idProofValue.size > 0) idProof = idProofValue;
+      }
+      const addressProofValue = form.get("addressProof");
+      if (addressProofValue !== null) {
+        if (!(addressProofValue instanceof File)) return NextResponse.json({ error: "Choose a valid Address proof PDF file." }, { status: 400 });
+        if (addressProofValue.size > 0) addressProof = addressProofValue;
+      }
+      body = Object.fromEntries([...form.entries()].filter(([key]) => !["shopImage", "idProof", "addressProof"].includes(key)));
     } else {
       body = await request.json() as Record<string, unknown>;
     }
@@ -277,6 +289,18 @@ export async function POST(request: Request) {
       if (shopImage && !["image/png", "image/jpeg", "image/webp"].includes(shopImage.type)) {
         return NextResponse.json({ error: "Upload a PNG, JPG or WebP shop image." }, { status: 400 });
       }
+      if (!idProof || !addressProof) {
+        return NextResponse.json({ error: "Upload both Owner ID proof (PDF) and Address proof (PDF)." }, { status: 400 });
+      }
+      for (const [label, docFile] of [["ID proof", idProof], ["Address proof", addressProof]] as const) {
+        const isPdf = docFile.type === "application/pdf" || docFile.name.toLowerCase().endsWith(".pdf");
+        if (!isPdf) {
+          return NextResponse.json({ error: `${label} must be a PDF file.` }, { status: 400 });
+        }
+        if (docFile.size > 10 * 1024 * 1024) {
+          return NextResponse.json({ error: `${label} must be under 10 MB.` }, { status: 413 });
+        }
+      }
       let imagePath: string | null = null;
       let logoUrl = body.logoUrl || null;
       if (shopImage) {
@@ -309,6 +333,45 @@ export async function POST(request: Request) {
           p_operating_hours: { duration_hours: durationHours },
         });
         if (error) throw error;
+        const ownerDocs: Array<{ documentType: "government_id" | "address_proof"; file: File }> = [
+          { documentType: "government_id", file: idProof },
+          { documentType: "address_proof", file: addressProof },
+        ];
+        const buckets = await ctx.admin.storage.listBuckets();
+        if (!buckets.data?.some((bucket) => bucket.name === "vendor-certificates")) {
+          const created = await ctx.admin.storage.createBucket("vendor-certificates", { public: false, fileSizeLimit: "10MB", allowedMimeTypes: ["application/pdf"] });
+          if (created.error && !/already exists/i.test(created.error.message)) {
+            throw new Error("Owner document storage could not be prepared.");
+          }
+        }
+        for (const doc of ownerDocs) {
+          const docPath = `${data}/owner/${doc.documentType}-${crypto.randomUUID()}.pdf`;
+          const docUpload = await ctx.admin.storage.from("vendor-certificates").upload(docPath, Buffer.from(await doc.file.arrayBuffer()), {
+            contentType: "application/pdf",
+            upsert: false,
+          });
+          if (docUpload.error) throw docUpload.error;
+          const docInsert = await ctx.admin.from("vendor_documents").insert({
+            vendor_id: data,
+            document_type: doc.documentType,
+            storage_path: docPath,
+            file_name: doc.file.name,
+            file_size: doc.file.size,
+            mime_type: "application/pdf",
+            verification_status: "submitted",
+          });
+          if (docInsert.error && /file_name|file_size|mime_type/i.test(docInsert.error.message)) {
+            const retryInsert = await ctx.admin.from("vendor_documents").insert({
+              vendor_id: data,
+              document_type: doc.documentType,
+              storage_path: docPath,
+              verification_status: "submitted",
+            });
+            if (retryInsert.error) throw retryInsert.error;
+          } else if (docInsert.error) {
+            throw docInsert.error;
+          }
+        }
         return NextResponse.json({ vendorId: data }, { status: 201 });
       } catch (error) {
         if (imagePath) {
