@@ -2077,6 +2077,14 @@ export async function reviewLiveVendorOutlet(outletId: string): Promise<LiveVend
   return result.outlet;
 }
 
+export async function requestLiveCategoryChange(requestedCategory: string): Promise<{ ok: boolean; pendingCategory: string }> {
+  return commerceRequest({ action: "request_category_change", requestedCategory }) as Promise<{ ok: boolean; pendingCategory: string }>;
+}
+
+export async function decideLiveCategoryChange(vendorId: string, approved: boolean, requestedCategory?: string): Promise<{ ok: boolean; approved: boolean; category?: string }> {
+  return commerceRequest({ action: "decide_category_change", vendorId, approved, requestedCategory }) as Promise<{ ok: boolean; approved: boolean; category?: string }>;
+}
+
 export async function uploadLiveCertificate(input: {
   vendorId: string;
   file: File;

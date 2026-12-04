@@ -1618,6 +1618,133 @@ export async function POST(request: Request) {
       return NextResponse.json({ outlet: result.data });
     }
 
+    if (action === "request_category_change") {
+      if (profile.role !== "vendor" || !profile.vendor_id) {
+        return NextResponse.json({ error: "Vendor access required." }, { status: 403 });
+      }
+      const requestedCategory = String(body.requestedCategory || "").trim();
+      if (!requestedCategory) {
+        return NextResponse.json({ error: "Requested business category is required." }, { status: 400 });
+      }
+      const { data: vendorRow, error: vendorErr } = await admin
+        .from("vendors")
+        .select("id,name,category")
+        .eq("id", profile.vendor_id)
+        .maybeSingle();
+      if (vendorErr) throw vendorErr;
+      if (!vendorRow) return NextResponse.json({ error: "Vendor not found." }, { status: 404 });
+
+      const nowIso = new Date().toISOString();
+      // Keep the shop closed and do NOT overwrite vendors.category until approved
+      const closeRes = await admin
+        .from("vendors")
+        .update({ store_open_today: false, operational_status: "inactive", updated_at: nowIso })
+        .eq("id", profile.vendor_id);
+      if (closeRes.error) throw closeRes.error;
+
+      // Mark any previous pending category change request as superseded
+      await admin
+        .from("vendor_documents")
+        .update({ verification_status: "rejected" })
+        .eq("vendor_id", profile.vendor_id)
+        .eq("document_type", "category_change_request")
+        .eq("verification_status", "submitted");
+
+      const docRes = await admin.from("vendor_documents").insert({
+        vendor_id: profile.vendor_id,
+        document_type: "category_change_request",
+        document_number: requestedCategory,
+        storage_path: "category-change",
+        verification_status: "submitted",
+        metadata: {
+          previousCategory: vendorRow.category,
+          requestedCategory,
+          requestedBy: ctx.user.id,
+          requestedAt: nowIso,
+        },
+        created_at: nowIso,
+      });
+      if (docRes.error) throw docRes.error;
+
+      const opsAndAdmin = await admin.from("profiles").select("id").in("role", ["operations", "admin"]).limit(20);
+      if (opsAndAdmin.data?.length) {
+        await admin.from("notifications").insert(
+          opsAndAdmin.data.map((recipient) => ({
+            recipient_id: recipient.id,
+            kind: "category_change_request",
+            title: "Business category change pending approval",
+            body: `${vendorRow.name} requested to change category from ${vendorRow.category} to ${requestedCategory}. Shop is closed until approved.`,
+            entity_type: "vendor",
+            entity_id: profile.vendor_id,
+          }))
+        );
+      }
+      return NextResponse.json({ ok: true, pendingCategory: requestedCategory });
+    }
+
+    if (action === "decide_category_change") {
+      if (profile.role !== "operations" && profile.role !== "admin") {
+        return NextResponse.json({ error: "Operations or Admin access required." }, { status: 403 });
+      }
+      const vendorId = String(body.vendorId || "");
+      const approved = Boolean(body.approved);
+      if (!vendorId) return NextResponse.json({ error: "Vendor is required." }, { status: 400 });
+
+      const { data: reqDoc, error: reqErr } = await admin
+        .from("vendor_documents")
+        .select("id,document_number,metadata")
+        .eq("vendor_id", vendorId)
+        .eq("document_type", "category_change_request")
+        .eq("verification_status", "submitted")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (reqErr) throw reqErr;
+
+      const requestedCategory = String(reqDoc?.document_number || body.requestedCategory || "").trim();
+      if (!requestedCategory && approved) {
+        return NextResponse.json({ error: "No pending category change found." }, { status: 404 });
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: vendorRow } = await admin.from("vendors").select("id,owner_id,name,verification_status").eq("id", vendorId).maybeSingle();
+
+      if (approved) {
+        const vendorPatch: Record<string, unknown> = {
+          category: requestedCategory,
+          updated_at: nowIso,
+        };
+        if (vendorRow?.verification_status === "verified") {
+          vendorPatch.operational_status = "active";
+        }
+        const upd = await admin.from("vendors").update(vendorPatch).eq("id", vendorId);
+        if (upd.error) throw upd.error;
+      } else if (vendorRow?.verification_status === "verified") {
+        await admin.from("vendors").update({ operational_status: "active", updated_at: nowIso }).eq("id", vendorId);
+      }
+
+      if (reqDoc?.id) {
+        await admin
+          .from("vendor_documents")
+          .update({ verification_status: approved ? "verified" : "rejected" })
+          .eq("id", reqDoc.id);
+      }
+
+      if (vendorRow?.owner_id) {
+        await admin.from("notifications").insert({
+          recipient_id: vendorRow.owner_id,
+          kind: "category_change_decision",
+          title: approved ? "Business category change approved" : "Business category change rejected",
+          body: approved
+            ? `Your business category is now ${requestedCategory}. You can open your shop in Store & radius.`
+            : `Your request to change business category to ${requestedCategory || "the new category"} was not approved.`,
+          entity_type: "vendor",
+          entity_id: vendorId,
+        });
+      }
+      return NextResponse.json({ ok: true, approved, category: approved ? requestedCategory : undefined });
+    }
+
     if (action === "save_delivery_slot") {
       let targetVendorId = profile.vendor_id;
       if (!targetVendorId && profile.role === "vendor") {
