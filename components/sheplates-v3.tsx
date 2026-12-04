@@ -9765,26 +9765,69 @@ function DeliverySlotsSection({
       return file.text();
     }
 
+    async function fileToDataUrl(file: File): Promise<string> {
+      if (file.type.startsWith("image/") && !file.type.includes("svg")) {
+        return new Promise((resolve) => readImage(file, resolve, 1600, 1600, 0.85));
+      }
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Could not read the uploaded document."));
+        reader.readAsDataURL(file);
+      });
+    }
+
     async function readList(file?: File) {
       if (!file) return;
-      if (file.size === 0) return toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid product list file (Excel or CSV).`);
-      if (file.size > BULK_FILE_LIMIT) return toast.error("That file is larger than 2 MB. Split the list into smaller files.");
+      const isHandwrittenDoc = file.type.startsWith("image/") || /\.(png|jpe?g|webp|pdf)$/i.test(file.name);
+      if (file.size === 0) return toast.error(`"${file.name}" is empty (0 bytes). Please upload a valid product list file (Excel, CSV, or handwritten photo/PDF).`);
+      if (isHandwrittenDoc && file.size > 10 * 1024 * 1024) return toast.error("Handwritten document/image must be under 10 MB.");
+      if (!isHandwrittenDoc && file.size > BULK_FILE_LIMIT) return toast.error("That file is larger than 2 MB. Split the list into smaller files.");
       setReading(true); setNote("");
       try {
-        const text = await fileToText(file);
-        if (!text.trim()) return toast.error(`"${file.name}" contains no readable data. Please upload a valid product list file (Excel or CSV).`);
-        const reading = readCatalogueText(text, { categories: categoryNames, defaultCategory });
-        if (!reading.rows.length) return toast.error("No products were found in that file. Use a header row like Name, Category, Pack, Price, Stock, or download the template.");
-        let list = reading.rows;
-        // A list that has no header and no prices is just names; the smart reader may tidy it. Anything it cannot do falls back to what we read.
-        if (!reading.structured) {
-          try {
-            const token = await getAccessToken();
-            const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 20000);
-            const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory }) }).finally(() => window.clearTimeout(timer));
-            const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number }>; error?: string };
-            if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)) }; return { ...draft, problems: rowProblems(draft) } as CatalogueDraftRow; }).filter((item) => item.name);
-          } catch { /* keep the rows read directly from the file */ }
+        let list: CatalogueDraftRow[] = [];
+        let readingSkipped = 0;
+        let readingTruncated = false;
+
+        if (isHandwrittenDoc) {
+          const imageDataUrl = await fileToDataUrl(file);
+          if (!imageDataUrl) return toast.error(`"${file.name}" could not be read.`);
+          const token = await getAccessToken();
+          const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 60000);
+          const response = await fetch("/api/catalogue-import", {
+            method: "POST",
+            signal: controller.signal,
+            headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify({ imageDataUrl, defaultCategory }),
+          }).finally(() => window.clearTimeout(timer));
+          const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number }>; error?: string };
+          if (!response.ok) return toast.error(json.error || "Could not read products from that handwritten document.");
+          list = (json.items || [])
+            .map((item) => {
+              const draft = { name: String(item.name || "").trim().slice(0, 60), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)) };
+              return { ...draft, problems: rowProblems(draft) } as CatalogueDraftRow;
+            })
+            .filter((item) => item.name)
+            .slice(0, MAX_IMPORT_ROWS);
+          if (!list.length) return toast.error("No products were detected in that handwritten document. Try a clearer photo or scan.");
+        } else {
+          const text = await fileToText(file);
+          if (!text.trim()) return toast.error(`"${file.name}" contains no readable data. Please upload a valid product list file (Excel or CSV).`);
+          const reading = readCatalogueText(text, { categories: categoryNames, defaultCategory });
+          if (!reading.rows.length) return toast.error("No products were found in that file. Use a header row like Name, Category, Pack, Price, Stock, or download the template.");
+          list = reading.rows;
+          readingSkipped = reading.skipped;
+          readingTruncated = reading.truncated;
+          // A list that has no header and no prices is just names; the smart reader may tidy it. Anything it cannot do falls back to what we read.
+          if (!reading.structured) {
+            try {
+              const token = await getAccessToken();
+              const controller = new AbortController(); const timer = window.setTimeout(() => controller.abort(), 20000);
+              const response = await fetch("/api/catalogue-import", { method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ text: text.slice(0, 30000), defaultCategory }) }).finally(() => window.clearTimeout(timer));
+              const json = await response.json() as { items?: Array<{ name: string; category: string; pack: string; price: number; stock: number }>; error?: string };
+              if (response.ok && json.items?.length) list = json.items.map((item) => { const draft = { name: String(item.name || "").trim(), category: matchCategory(item.category, categoryNames, defaultCategory), pack: item.pack || "1 pack", price: Number(item.price || 0), stock: Math.max(1, Number(item.stock || 1)) }; return { ...draft, problems: rowProblems(draft) } as CatalogueDraftRow; }).filter((item) => item.name);
+            } catch { /* keep the rows read directly from the file */ }
+          }
         }
         const currentCount = replaceExisting ? 0 : existingProducts.length;
         const maxProducts = getPlanLimits(vendor.plan).maxProducts;
@@ -9800,9 +9843,9 @@ function DeliverySlotsSection({
         }
         setRows(list.map(toDraft));
         const missing = list.filter((item) => item.problems.length).length;
-        setNote([`${list.length} product${list.length === 1 ? "" : "s"} found.${trimmed ? ` (Trimmed to meet ${getPlanDisplayName(vendor.plan)} limit of ${maxProducts})` : ""}`, missing ? `${missing} still need a price or stock before they can be published.` : "Every row is ready.", reading.skipped ? `${reading.skipped} blank or unreadable line${reading.skipped === 1 ? " was" : "s were"} skipped.` : "", reading.truncated ? `Only the first ${MAX_IMPORT_ROWS} rows were read.` : ""].filter(Boolean).join(" "));
+        setNote([`${list.length} product${list.length === 1 ? "" : "s"} found.${trimmed ? ` (Trimmed to meet ${getPlanDisplayName(vendor.plan)} limit of ${maxProducts})` : ""}`, missing ? `${missing} still need a price or stock before they can be published.` : "Every row is ready.", readingSkipped ? `${readingSkipped} blank or unreadable line${readingSkipped === 1 ? " was" : "s were"} skipped.` : "", readingTruncated ? `Only the first ${MAX_IMPORT_ROWS} rows were read.` : ""].filter(Boolean).join(" "));
         toast.success(`${list.length} item(s) prepared. Review every row before publishing.`);
-      } catch (error) { toast.error(errorMessage(error, "That file could not be read. Try saving it as CSV.")); }
+      } catch (error) { toast.error(errorMessage(error, "That file could not be read. Try saving it as CSV or a clearer photo.")); }
       finally { setReading(false); }
     }
     function downloadTemplate() {
@@ -9864,9 +9907,9 @@ function DeliverySlotsSection({
     }
     const incomplete = rows.filter((row) => rowProblems(row).length > 0).length;
     const readyCount = rows.length - incomplete;
-    return <Dialog open={open} onOpenChange={(value) => !value && close()}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-6xl"><DialogHeader><DialogTitle className="text-lg font-black">Build catalogue from a product list</DialogTitle><DialogDescription>Upload a CSV, Excel (.xlsx) or text file. Each line becomes a draft product. Review every row, set the food type, optionally create an image, then approve the final catalogue yourself.</DialogDescription></DialogHeader>
-      <div className="flex flex-wrap items-center gap-2"><label className="surface-card flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-3xl border-dashed p-6 text-sm font-black"><input type="file" data-testid="bulk-file" className="sr-only" accept=".csv,.txt,.tsv,.xlsx,.xlsm,.xls,text/csv,text/plain" onChange={(e) => { const input = e.target; const file = input.files?.[0]; void readList(file).finally(() => { input.value = ""; }); }} /><FileUp className="mr-2 shrink-0" />{reading ? "Reading the file…" : "Upload product list"}</label><Button type="button" variant="outline" onClick={downloadTemplate} className="rounded-xl"><Download />Download template</Button>{rows.length > 0 && <Button type="button" variant="outline" onClick={() => { setRows([]); setNote(""); }} className="rounded-xl border-stone-200 text-stone-600 hover:text-red-600 hover:bg-red-50"><Trash2 className="size-4" />Clear draft rows ({rows.length})</Button>}</div>
-      <p className="text-xs text-stone-500">Columns: Name, Category, Pack, Price, Stock, Food type (Veg, Non-veg or Egg). Only Name, Price and Stock are required. Product names must be within 60 characters. The first row is read as headings.</p>
+    return <Dialog open={open} onOpenChange={(value) => !value && close()}><DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-6xl"><DialogHeader><DialogTitle className="text-lg font-black">Build catalogue from a product list</DialogTitle><DialogDescription>Upload a CSV, Excel (.xlsx), text file, or a photo/scan of a handwritten product list (JPG, PNG, WebP, PDF). Each line becomes a draft product. Review every row, set the food type, optionally create an image, then approve the final catalogue yourself.</DialogDescription></DialogHeader>
+      <div className="flex flex-wrap items-center gap-2"><label className="surface-card flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-3xl border-dashed p-6 text-sm font-black"><input type="file" data-testid="bulk-file" className="sr-only" accept=".csv,.txt,.tsv,.xlsx,.xlsm,.xls,.png,.jpg,.jpeg,.webp,.pdf,text/csv,text/plain,image/*,application/pdf" onChange={(e) => { const input = e.target; const file = input.files?.[0]; void readList(file).finally(() => { input.value = ""; }); }} /><FileUp className="mr-2 shrink-0" />{reading ? "Reading the file…" : "Upload product list or handwritten doc"}</label><Button type="button" variant="outline" onClick={downloadTemplate} className="rounded-xl"><Download />Download template</Button>{rows.length > 0 && <Button type="button" variant="outline" onClick={() => { setRows([]); setNote(""); }} className="rounded-xl border-stone-200 text-stone-600 hover:text-red-600 hover:bg-red-50"><Trash2 className="size-4" />Clear draft rows ({rows.length})</Button>}</div>
+      <p className="text-xs text-stone-500">Supports CSV, Excel (.xlsx), text files, and handwritten documents (JPG, PNG, WebP, PDF). Columns: Name, Category, Pack, Price, Stock, Food type (Veg, Non-veg or Egg). Only Name, Price and Stock are required.</p>
       {note && <p role="status" data-testid="bulk-summary" className="rounded-2xl bg-[#EAF4F2] p-3 text-sm font-medium text-[#202827]">{note}</p>}
       {rows.length > 0 && <div className="space-y-3">
         <div className={`hidden gap-3 px-4 text-xs font-black tracking-wide text-stone-500 lg:grid ${bulkCatalogGridClass}`}>
