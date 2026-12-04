@@ -1751,6 +1751,50 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, approved, category: approved ? requestedCategory : undefined });
     }
 
+    if (action === "notify_campaign_request") {
+      const campaignName = String(body.campaignName || "").trim();
+      const vendorName = String(body.vendorName || "Vendor").trim();
+      const vendorId = String(body.vendorId || profile.vendor_id || "");
+      const offer = String(body.offer || "").trim();
+      if (!campaignName) return NextResponse.json({ error: "Campaign name is required." }, { status: 400 });
+
+      const admins = await admin.from("profiles").select("id").eq("role", "admin").limit(20);
+      if (admins.data?.length) {
+        await admin.from("notifications").insert(
+          admins.data.map((recipient) => ({
+            recipient_id: recipient.id,
+            kind: "campaign_request",
+            title: "New vendor campaign request",
+            body: `${vendorName} requested campaign "${campaignName}"${offer ? ` (${offer})` : ""}. Review in Homepage & campaigns.`,
+            entity_type: "campaign_request",
+          }))
+        );
+      }
+      return NextResponse.json({ ok: true, notified: admins.data?.length || 0 });
+    }
+
+    if (action === "notify_campaign_decision") {
+      if (profile.role !== "admin") return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+      const vendorId = String(body.vendorId || "");
+      const campaignName = String(body.campaignName || "").trim();
+      const approved = Boolean(body.approved);
+      if (vendorId && campaignName) {
+        const { data: vendorRow } = await admin.from("vendors").select("owner_id").eq("id", vendorId).maybeSingle();
+        if (vendorRow?.owner_id) {
+          await admin.from("notifications").insert({
+            recipient_id: vendorRow.owner_id,
+            kind: "campaign_decision",
+            title: approved ? "Campaign request approved" : "Campaign request declined",
+            body: approved
+              ? `Super Admin approved "${campaignName}" and opened campaign setup.`
+              : `Super Admin declined your campaign request "${campaignName}".`,
+            entity_type: "campaign_decision",
+          });
+        }
+      }
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "save_delivery_slot") {
       let targetVendorId = profile.vendor_id;
       if (!targetVendorId && profile.role === "vendor") {
