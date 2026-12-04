@@ -10,7 +10,7 @@ import { errorMessage } from "@/lib/error-message";
 import { signedVendorDocumentUrl } from "@/lib/supabase";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import {
-  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
+  ADDRESS_PROOF_TYPES, BUSINESS_REG_TYPES, COMPLIANCE_DOCS, GOV_ID_TYPES, GSTIN_PATTERN, VENDOR_TERMS_EFFECTIVE, VENDOR_TERMS_PDF, VENDOR_TERMS_VERSION,
   complianceFieldProblems, fssaiFieldProblem, getComplianceDocProblems, pdfProblem, validatePdfDocument, type ComplianceFields, type OptionalComplianceKey, type VendorComplianceDocument,
 } from "@/lib/vendor-compliance";
 
@@ -156,6 +156,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
   const [preview, setPreview] = useState<{ title: string; fileName: string; url: string } | null>(null);
   const [termsOpen, setTermsOpen] = useState(false);
   const [activeDocKey, setActiveDocKey] = useState<OptionalComplianceKey>("pan");
+  const [gstRegistered, setGstRegistered] = useState(() => Boolean(p.files.business_details && p.fields.businessRegType === "GSTIN Certificate"));
   useEffect(() => () => { if (preview?.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }, [preview]);
   const openPreview = (file: File, title: string) => setPreview({ title, fileName: file.name, url: URL.createObjectURL(file) });
   const uploaded = COMPLIANCE_DOCS.filter((doc) => p.files[doc.key]).length;
@@ -342,20 +343,77 @@ export function ComplianceStep(p: ComplianceStepProps) {
           <PdfUpload inputId="fssai-file-input" label="Food Safety Certificate" file={p.certificate} setFile={p.setCertificate} uploadLabel="Upload FSSAI certificate PDF" onPreview={openPreview} previewTitle="Food Safety Certificate (FSSAI)" />
           {err(p.certificateError)}
         </div>
+        <div className="md:col-span-2 space-y-3 border-t border-stone-200 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[.12em] text-stone-600">Are you GST-registered?</p>
+              <p className="text-xs text-stone-500">If yes, upload your GST registration certificate PDF.</p>
+            </div>
+            <div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-1" role="group" aria-label="Are you GST-registered?">
+              <button
+                type="button"
+                aria-pressed={gstRegistered}
+                onClick={() => {
+                  setGstRegistered(true);
+                  p.setField("businessRegType", "GSTIN Certificate");
+                }}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                aria-pressed={!gstRegistered}
+                onClick={() => {
+                  setGstRegistered(false);
+                  if (p.fields.businessRegType === "GSTIN Certificate") {
+                    p.setField("businessRegNumber", "");
+                    p.setFile("business_details", null);
+                  }
+                }}
+                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${!gstRegistered ? "bg-[#155F65] text-white shadow-xs" : "text-stone-600 hover:text-stone-900"}`}
+              >
+                No
+              </button>
+            </div>
+          </div>
+          {gstRegistered && (
+            <div className="space-y-3 rounded-2xl border border-[#C5E3E4] bg-[#F7FAFA] p-4">
+              <Labelled label="GSTIN Number" htmlFor="gst-number-input">
+                {text("gst-number-input", p.fields.businessRegNumber, (v) => { p.setField("businessRegType", "GSTIN Certificate"); p.setField("businessRegNumber", v.toUpperCase()); }, "15-character GSTIN (e.g. 29ABCDE1234F1Z5)", { maxLength: 15 })}
+                {err(p.fields.businessRegNumber.trim() && !GSTIN_PATTERN.test(p.fields.businessRegNumber.trim()) ? "Enter a valid 15-character GSTIN (for example 29ABCDE1234F1Z5)." : p.files.business_details && !p.fields.businessRegNumber.trim() ? "Enter the 15-character GSTIN for the attached GST certificate." : null)}
+              </Labelled>
+              <div>
+                <PdfUpload
+                  inputId="gst-certificate-file-input"
+                  label="GST Certificate"
+                  file={p.files.business_details || null}
+                  setFile={(next) => {
+                    p.setField("businessRegType", "GSTIN Certificate");
+                    p.setFile("business_details", next);
+                  }}
+                  uploadLabel="Upload GST certificate PDF"
+                  onPreview={openPreview}
+                  previewTitle="GST Certificate"
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </section>
 
-    <section aria-label="Other compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
+    <section aria-label="Required compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-stone-100 pb-3">
         <div>
           <h3 className="text-sm font-black text-[#202827]">
-            Other documents <span className="font-semibold text-stone-500">(optional now, Operations may ask for them)</span>
+            Required compliance documents
           </h3>
-          <p className="mt-0.5 text-xs text-stone-500">Select a document from the dropdown below to fill details and attach your PDF.</p>
+          <p className="mt-0.5 text-xs text-stone-500">Fill in the details and attach your PDF for PAN Card, Address Proof, and Bank Details.</p>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-bold text-[#155F65]">
-            {uploaded} of {COMPLIANCE_DOCS.length} attached
+            {uploaded} of {COMPLIANCE_DOCS.length} required attached
           </span>
         </div>
       </div>
@@ -379,7 +437,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                     <option key={doc.key} value={doc.key}>
-                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Optional)"} {hasDocError ? "⚠️ (Errors)" : ""}
+                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Required)"} {hasDocError ? "⚠️ (Errors)" : ""}
                     </option>
                   );
                 })}
@@ -445,9 +503,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       <p className="text-xs text-stone-500 mt-0.5">{doc.hint}</p>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">
-                    PDF only
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">
+                      Required
+                    </span>
+                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">
+                      PDF only
+                    </span>
+                  </div>
                 </div>
 
                 {body[doc.key]}
