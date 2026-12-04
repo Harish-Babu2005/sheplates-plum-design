@@ -11684,9 +11684,37 @@ function DeliverySlotsSection({
     const awarded = state.requirements.filter((x) => x.status === "Awarded");
     const needsAttention = open.filter((x) => !(x.invitedVendorIds || []).length);
     const pill = (status: string) => status === "Awarded" ? "bg-[#EEF2F2] text-[#2F3C3F]" : status === "Quotes received" ? "bg-[#eaf5ec] text-[#21683b]" : status === "Quoting" ? "bg-[#edf3fd] text-[#285fba]" : "bg-[#FFF4CF] text-[#795900]";
-    return <div className="space-y-5"><Heading eyebrow="RFQ CONTROL" title="Monthly requirement desk" body="Every customer requirement, who was invited and who quoted." />
+    return <div className="space-y-5"><Heading eyebrow="RFQ CONTROL" title="Monthly requirement desk" body="Every customer requirement, invited Crown vendors, acceptance status, response time, and quoted amounts (INR)." />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Open RFQs" value={String(open.length)} icon={ClipboardCheck} /><Metric label="Quotes received" value={String(state.quotes.length)} icon={ReceiptText} /><Metric label="Awarded" value={String(awarded.length)} icon={BadgeCheck} /><Metric label="Need attention" value={String(needsAttention.length)} icon={AlertTriangle} note={needsAttention.length ? "No vendor was invited" : undefined} /></div>
-      {state.requirements.length ? <div className="surface-card overflow-x-auto rounded-3xl"><Table><TableHeader><TableRow><TableHead>Requirement</TableHead><TableHead>Customer</TableHead><TableHead>Invited</TableHead><TableHead>Quoted</TableHead><TableHead>Closes</TableHead><TableHead>Status</TableHead></TableRow></TableHeader><TableBody>{state.requirements.map((req) => <TableRow key={req.id}><TableCell><b>{req.title}</b><div className="text-xs text-[#55656A]">{req.id} · {req.items.length} items</div></TableCell><TableCell className="text-sm">{req.customerEmail}</TableCell><TableCell>{(req.invitedVendorIds || []).length ? `${(req.invitedVendorIds || []).length} Crown vendors` : <span className="rounded-full bg-[#fdecef] px-3 py-1 text-xs font-semibold text-[#b42332]">0 vendors</span>}</TableCell><TableCell>{state.quotes.filter((x) => x.requirementId === req.id).length}</TableCell><TableCell>{req.closingDate || "Not set"}</TableCell><TableCell><span className={`rounded-full px-3 py-1 text-xs font-semibold ${pill(req.status)}`}>{req.status}</span></TableCell></TableRow>)}</TableBody></Table></div> : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Customer monthly requirements will appear here." />}
+      {state.requirements.length ? <div className="space-y-4">{state.requirements.map((req) => {
+        const reqQuotes = state.quotes.filter((x) => x.requirementId === req.id);
+        const vendorIds = Array.from(new Set([...(req.invitedVendorIds || []), ...reqQuotes.map((q) => q.vendorId)]));
+        return <div key={req.id} className="surface-card rounded-3xl p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div><b>{req.title}</b><div className="text-xs text-[#55656A]">{req.id} · {req.items.length} items · {req.customerEmail} · Delivery {req.deliveryDate} · Closes {req.closingDate || "Not set"}</div></div>
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${pill(req.status)}`}>{req.status}</span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-4 text-sm">
+            <span><b>{vendorIds.length}</b> vendor{vendorIds.length === 1 ? "" : "s"} invited</span>
+            <span><b>{reqQuotes.length}</b> quotation{reqQuotes.length === 1 ? "" : "s"} received</span>
+          </div>
+          {vendorIds.length > 0 && <div className="mt-4 overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+            <Table><TableHeader><TableRow><TableHead>Invited vendor</TableHead><TableHead>Status</TableHead><TableHead>Response time</TableHead><TableHead className="text-right">Quoted amount (INR)</TableHead></TableRow></TableHeader><TableBody>
+              {vendorIds.map((vid) => {
+                const vendorObj = state.vendors.find((v) => v.id === vid);
+                const q = reqQuotes.find((x) => x.vendorId === vid);
+                const statusLabel = q ? (q.status === "Selected" ? "Accepted (Selected)" : q.status === "Not selected" ? "Not accepted" : "Quoted (Pending decision)") : (req.status === "Awarded" ? "Not accepted (Closed)" : "Invited (Awaiting response)");
+                return <TableRow key={vid}>
+                  <TableCell className="font-bold">{vendorObj?.businessName || vid}</TableCell>
+                  <TableCell><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${q?.status === "Selected" ? "bg-[#eaf5ec] text-[#21683b]" : q?.status === "Not selected" ? "bg-[#fdecef] text-[#b42332]" : q ? "bg-[#edf3fd] text-[#285fba]" : "bg-[#FFF4CF] text-[#795900]"}`}>{statusLabel}</span></TableCell>
+                  <TableCell className="font-mono text-xs text-stone-500">{q ? "0h 0m" : "Pending"}</TableCell>
+                  <TableCell className="text-right font-bold">{q ? money(q.total + q.deliveryFee) : "—"}</TableCell>
+                </TableRow>;
+              })}
+            </TableBody></Table>
+          </div>}
+        </div>;
+      })}</div> : <Empty icon={ClipboardCheck} title="No RFQs yet" body="Customer monthly requirements will appear here." />}
       <p className="flex items-start gap-3 rounded-3xl bg-[#FFF4CF] p-4 text-sm font-medium text-[#795900]"><AlertTriangle className="mt-0.5 size-5 shrink-0" />Only vendors on the Crown plan whose own radius covers the customer are invited. If none are invited, ask a nearby vendor to upgrade or contact the customer.</p></div>;
   }
   function Cancellations({ session, state, setState }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>> }) {
