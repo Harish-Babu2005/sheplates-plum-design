@@ -51,11 +51,8 @@ export const EMPTY_COMPLIANCE_FIELDS: ComplianceFields = {
 
 export const COMPLIANCE_DOCS: Array<{ key: OptionalComplianceKey; order: number; title: string; short: string; hint: string; inputId: string; uploadLabel: string }> = [
   { key: "pan", order: 1, title: "PAN Card", short: "PAN Card", hint: "Permanent Account Number card of the proprietor or business", inputId: "pan-file-input", uploadLabel: "Upload PAN PDF" },
-  { key: "government_id", order: 2, title: "Government Identity Proof", short: "Govt ID", hint: "Official government issued identity card", inputId: "govid-file-input", uploadLabel: "Upload ID PDF" },
-  { key: "address_proof", order: 3, title: "Address Proof", short: "Address Proof", hint: "Utility bill, rent agreement or property tax receipt", inputId: "addressproof-file-input", uploadLabel: "Upload address proof PDF" },
-  { key: "bank_details", order: 4, title: "Bank Details (Cheque / Passbook)", short: "Bank Details", hint: "Bank account and cancelled cheque or passbook, used for payouts", inputId: "bank-file-input", uploadLabel: "Upload bank proof PDF" },
-  { key: "business_details", order: 5, title: "Business Details (GSTIN / MSME)", short: "Business Reg", hint: "GST certificate, MSME Udyam, Shop & Establishment or trade licence", inputId: "business-file-input", uploadLabel: "Upload registration PDF" },
-  { key: "product_information", order: 6, title: "Product Information / Catalogue", short: "Product Info", hint: "Menu, product descriptions or a pricing sheet", inputId: "productinfo-file-input", uploadLabel: "Upload catalogue PDF" },
+  { key: "address_proof", order: 2, title: "Address Proof", short: "Address Proof", hint: "Utility bill, rent agreement or property tax receipt", inputId: "addressproof-file-input", uploadLabel: "Upload address proof PDF" },
+  { key: "bank_details", order: 3, title: "Bank Details (Cheque / Passbook)", short: "Bank Details", hint: "Bank account and cancelled cheque or passbook, used for payouts", inputId: "bank-file-input", uploadLabel: "Upload bank proof PDF" },
 ];
 
 export function isPdfFile(file: Pick<File, "name" | "type">): boolean {
@@ -298,6 +295,40 @@ export function getComplianceDocProblems(
   }
 
   return problems;
+}
+
+/** Checks that all mandatory onboarding documents (PAN Card, Address Proof, Bank Details) have valid fields and PDFs attached. */
+export function mandatoryComplianceProblems(
+  fields: ComplianceFields,
+  files: Partial<Record<OptionalComplianceKey, File | null>>
+): string[] {
+  const problems: string[] = [];
+
+  if (!fields.panNumber.trim()) problems.push("PAN number is required.");
+  if (!files.pan) problems.push("Please upload your PAN Card PDF.");
+  problems.push(...getComplianceDocProblems("pan", fields, Boolean(files.pan)));
+
+  if (!fields.addressProofRef.trim()) {
+    problems.push(
+      fields.addressProofType === "Aadhaar Card"
+        ? "Aadhaar number is required for Address Proof."
+        : `Reference / consumer number is required for ${fields.addressProofType}.`
+    );
+  }
+  if (!files.address_proof) problems.push("Please upload your Address Proof PDF.");
+  problems.push(...getComplianceDocProblems("address_proof", fields, Boolean(files.address_proof)));
+
+  if (!fields.bankName.trim()) problems.push("Bank name is required.");
+  if (!fields.bankAccountNumber.trim()) problems.push("Bank account number is required.");
+  if (!fields.bankIfsc.trim()) problems.push("IFSC code is required.");
+  if (!files.bank_details) problems.push("Please upload your Bank Details PDF.");
+  problems.push(...getComplianceDocProblems("bank_details", fields, Boolean(files.bank_details)));
+
+  if (files.business_details || fields.businessRegNumber.trim()) {
+    problems.push(...getComplianceDocProblems("business_details", fields, Boolean(files.business_details)));
+  }
+
+  return Array.from(new Set(problems));
 }
 
 /** Format checks for whatever the vendor typed. Empty values are fine because these fields are optional unless a file is attached. */

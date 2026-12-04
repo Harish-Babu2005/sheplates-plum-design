@@ -403,17 +403,17 @@ export function ComplianceStep(p: ComplianceStepProps) {
       </div>
     </section>
 
-    <section aria-label="Other compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
+    <section aria-label="Required compliance documents" className="rounded-3xl border border-stone-200 bg-white p-5 sm:p-6 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 border-b border-stone-100 pb-3">
         <div>
           <h3 className="text-sm font-black text-[#202827]">
-            Other documents <span className="font-semibold text-stone-500">(optional now, Operations may ask for them)</span>
+            Required compliance documents
           </h3>
-          <p className="mt-0.5 text-xs text-stone-500">Select a document from the dropdown below to fill details and attach your PDF.</p>
+          <p className="mt-0.5 text-xs text-stone-500">Fill in the details and attach your PDF for PAN Card, Address Proof, and Bank Details.</p>
         </div>
         <div className="flex items-center gap-2">
           <span className="rounded-full bg-[#EAF4F2] px-3 py-1 text-xs font-bold text-[#155F65]">
-            {uploaded} of {COMPLIANCE_DOCS.length} attached
+            {uploaded} of {COMPLIANCE_DOCS.length} required attached
           </span>
         </div>
       </div>
@@ -437,7 +437,7 @@ export function ComplianceStep(p: ComplianceStepProps) {
                   const hasDocError = getDocProblems(doc.key).length > 0;
                   return (
                     <option key={doc.key} value={doc.key}>
-                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Optional)"} {hasDocError ? "⚠️ (Errors)" : ""}
+                      {doc.order}. {doc.title} {hasFile ? "✓ (Attached)" : "— (Required)"} {hasDocError ? "⚠️ (Errors)" : ""}
                     </option>
                   );
                 })}
@@ -503,9 +503,14 @@ export function ComplianceStep(p: ComplianceStepProps) {
                       <p className="text-xs text-stone-500 mt-0.5">{doc.hint}</p>
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">
-                    PDF only
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-black text-red-700">
+                      Required
+                    </span>
+                    <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-700">
+                      PDF only
+                    </span>
+                  </div>
                 </div>
 
                 {body[doc.key]}
