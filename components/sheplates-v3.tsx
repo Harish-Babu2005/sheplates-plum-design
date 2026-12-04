@@ -323,7 +323,7 @@ type Notification = { id: string; recipient: string; recipientRole: Role; title:
 type Cancellation = { id: string; orderId: string; customerEmail: string; reason: string; aiDecision: string; confidence: number; status: "Awaiting operations" | "Approved" | "Rejected" | "Refunded"; kind?: "cancellation" | "quality_complaint"; recommendedRefundAmount?: number; attachmentName?: string };
 type Audit = TrailEvent;
 type CartItem = { id: string; customerEmail: string; productId: string; quantity: number; foodDropId?: string; unitPrice?: number };
-type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Resolved"; description: string; attachmentName?: string; createdVia: "Portal" | "She Agent"; at: string };
+type Ticket = { id: string; creatorEmail: string; creatorRole: Role; vendorId?: string; subject: string; category: string; priority: "Low" | "Normal" | "High" | "Urgent"; status: "Open" | "In progress" | "Waiting on user" | "Resolved"; description: string; attachmentName?: string; attachmentDataUrl?: string; attachmentMimeType?: string; resolutionRemarks?: string; resolvedBy?: string; resolvedByRole?: Role; resolvedAt?: string; createdVia: "Portal" | "She Agent"; at: string };
 type PayoutStatus = "Scheduled" | "Paid" | "Reversed";
 type Transaction = {
   id: string; orderId: string; vendorId: string; customerEmail: string; method: string;
@@ -8193,13 +8193,462 @@ function PaymentDialog({ order, close, state, setState, onPaid }: { order: Order
   </DialogContent></Dialog>;
 }
 
+function dataUrlToBlobUrl(dataUrl?: string, fallbackMime = "application/pdf"): string {
+  if (!dataUrl || !dataUrl.startsWith("data:")) return "";
+  try {
+    const [header, base64] = dataUrl.split(",");
+    if (!base64) return "";
+    const mimeMatch = header.match(/data:([^;]+)/);
+    const mime = mimeMatch ? mimeMatch[1] : fallbackMime;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch {
+    return "";
+  }
+}
+
 function TicketCentre({ session, state, setState, vendor, mode = "manage" }: { session: DemoSession; state: V3State; setState: React.Dispatch<React.SetStateAction<V3State>>; vendor?: Vendor; mode?: "manage" | "oversight" }) {
   const visible = session.role === "operations" || session.role === "admin" ? state.tickets : state.tickets.filter((x) => x.creatorEmail === session.email || (vendor && x.vendorId === vendor.id));
-  const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [file, setFile] = useState<File | null>(null);
-  const canResolve = session.role === "operations";
+  const [subject, setSubject] = useState(""), [description, setDescription] = useState(""), [category, setCategory] = useState("Order"), [file, setFile] = useState<File | null>(null), [fileDataUrl, setFileDataUrl] = useState(""), [readingFile, setReadingFile] = useState(false);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [dialogMode, setDialogMode] = useState<"document" | "resolve">("resolve");
+  const [resolutionRemarks, setResolutionRemarks] = useState("");
+  const [showAttachmentPreview, setShowAttachmentPreview] = useState(false);
+  const canResolve = session.role === "operations" || session.role === "admin";
   const open = visible.filter((x) => x.status !== "Resolved").length;
-  function create() { if (!subject.trim() || !description.trim()) return toast.error("Add a subject and details"); const ticket: Ticket = { id: id("TKT"), creatorEmail: session.email, creatorRole: session.role, vendorId: vendor?.id, subject, description, category, priority: "Normal", status: "Open", attachmentName: file?.name, createdVia: "Portal", at: now() }; setState((s) => ({ ...s, tickets: [ticket, ...s.tickets], notifications: [notice(session.email, session.role, "Ticket created", `${ticket.id} is open.`), notice("operations@sheplates.demo", "operations", "New support ticket", `${ticket.id}: ${subject}`), ...s.notifications] })); setSubject(""); setDescription(""); setFile(null); toast.success(`${ticket.id} created`); }
-  return <div className="space-y-6"><Heading eyebrow="SUPPORT" title="Ticket centre" body={mode === "oversight" ? "Operations owns day-to-day ticket triage and resolution for customers and vendors. This is a platform-wide oversight view — escalate or intervene only when needed." : "Raise and track account, order, catalogue, payment or delivery issues raised by customers and vendors. She Agent can create a ticket in the same role scope."} />{mode === "oversight" && <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900"><b>{open}</b> ticket(s) currently open across the platform. Operations is the owning team for resolution; Super Admin has full read access for governance and can step in on escalations.</div>}<div className={mode === "oversight" ? "" : "grid gap-5 xl:grid-cols-[1fr_380px]"}>{mode !== "oversight" && <aside className="space-y-4 xl:order-2"><div className="rounded-3xl bg-[#155F65] p-5 text-white"><h3 className="text-xl font-bold">We are here every day</h3><p className="mt-1 text-xs font-medium">Monday to Sunday, 9:30 AM to 7:00 PM</p><div className="mt-3 space-y-2 text-sm font-semibold"><div className="flex items-center gap-2"><PhoneCall className="size-5" />9600037836</div><div className="flex items-center gap-2"><MessageCircle className="size-5" />WhatsApp 9600037836</div><div className="flex items-center gap-2"><Send className="size-5" />support@sheplates.com</div></div></div><div className="surface-card space-y-3 rounded-[28px] p-5"><Field label="Category"><Select value={category} onValueChange={setCategory}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["Order", "Delivery", "Payment", "Account", "Catalogue", "Verification", "Other"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent></Select></Field><Field label="Subject"><input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} /></Field><Field label="Details"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28 rounded-xl" /></Field><label className="block rounded-xl border border-dashed p-3 text-sm"><input type="file" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} /><Upload className="mr-2 inline size-4" />{file?.name || "Attach document"}</label><Button onClick={create} className="w-full"><TicketCheck />Create ticket</Button></div></aside>}<div className="space-y-3">{visible.length ? visible.map((ticket) => <div key={ticket.id} className="surface-card rounded-3xl p-5"><div className="flex flex-wrap items-center gap-2"><b>{ticket.subject}</b><Status>{ticket.status}</Status><Status>{ticket.creatorRole}</Status><span className="ml-auto font-mono text-xs">{ticket.id}</span></div><p className="mt-2 text-sm text-stone-500">{ticket.description}</p><div className="mt-3 text-xs text-stone-400">{ticket.category} · {ticket.createdVia} · {ticket.attachmentName || "No attachment"} · {ticket.at}</div>{canResolve && ticket.status !== "Resolved" && <Button size="sm" variant="outline" className="mt-3" onClick={() => setState((s) => ({ ...s, tickets: s.tickets.map((x) => x.id === ticket.id ? { ...x, status: "Resolved" } : x) }))}>Resolve</Button>}</div>) : <Empty icon={TicketCheck} title="No tickets in your scope" body="New support requests will appear here." />}</div></div></div>;
+  const selectedTicket = visible.find((x) => x.id === selectedTicketId) || null;
+  const attachmentBlobUrl = useMemo(
+    () => (selectedTicket?.attachmentDataUrl ? dataUrlToBlobUrl(selectedTicket.attachmentDataUrl, selectedTicket.attachmentMimeType || "application/pdf") : ""),
+    [selectedTicket]
+  );
+  useEffect(() => () => {
+    if (attachmentBlobUrl.startsWith("blob:")) URL.revokeObjectURL(attachmentBlobUrl);
+  }, [attachmentBlobUrl]);
+
+  function handleAttachmentSelect(nextFile: File | null) {
+    if (!nextFile) {
+      setFile(null);
+      setFileDataUrl("");
+      return;
+    }
+    if (nextFile.size > 5 * 1024 * 1024) {
+      toast.error("Please attach a document smaller than 5 MB.");
+      return;
+    }
+    setFile(nextFile);
+    setReadingFile(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setFileDataUrl(typeof reader.result === "string" ? reader.result : "");
+      setReadingFile(false);
+    };
+    reader.onerror = () => {
+      setFile(null);
+      setFileDataUrl("");
+      setReadingFile(false);
+      toast.error("Could not read the selected document. Please try again.");
+    };
+    reader.readAsDataURL(nextFile);
+  }
+
+  function openDocumentOnly(ticket: Ticket) {
+    setSelectedTicketId(ticket.id);
+    setDialogMode("document");
+    setShowAttachmentPreview(true);
+  }
+
+  function openResolveTicket(ticket: Ticket) {
+    setSelectedTicketId(ticket.id);
+    setDialogMode("resolve");
+    setResolutionRemarks(ticket.resolutionRemarks || "");
+    setShowAttachmentPreview(Boolean(ticket.attachmentDataUrl));
+  }
+
+  function create() {
+    if (!subject.trim() || !description.trim()) return toast.error("Add a subject and details");
+    if (readingFile) return toast.error("Please wait for the attachment to finish loading");
+    const ticket: Ticket = {
+      id: id("TKT"),
+      creatorEmail: session.email,
+      creatorRole: session.role,
+      vendorId: vendor?.id,
+      subject,
+      description,
+      category,
+      priority: "Normal",
+      status: "Open",
+      attachmentName: file?.name,
+      attachmentDataUrl: fileDataUrl || undefined,
+      attachmentMimeType: file?.type || undefined,
+      createdVia: "Portal",
+      at: now(),
+    };
+    setState((s) => ({
+      ...s,
+      tickets: [ticket, ...s.tickets],
+      notifications: [
+        notice(session.email, session.role, "Ticket created", `${ticket.id} is open.`),
+        notice("operations@sheplates.demo", "operations", "New support ticket", `${ticket.id}: ${subject}`),
+        ...s.notifications,
+      ],
+    }));
+    setSubject("");
+    setDescription("");
+    setFile(null);
+    setFileDataUrl("");
+    toast.success(`${ticket.id} created`);
+  }
+
+  function resolveTicket(ticket: Ticket) {
+    const remarks = resolutionRemarks.trim();
+    if (!remarks) return toast.error("Please enter resolution remarks before resolving this ticket.");
+    const resolvedAt = now();
+    setState((s) => ({
+      ...s,
+      tickets: s.tickets.map((x) =>
+        x.id === ticket.id
+          ? {
+              ...x,
+              status: "Resolved",
+              resolutionRemarks: remarks,
+              resolvedBy: session.email,
+              resolvedByRole: session.role,
+              resolvedAt,
+            }
+          : x
+      ),
+      notifications: [
+        notice(ticket.creatorEmail, ticket.creatorRole, "Ticket resolved", `${ticket.id}: ${remarks}`),
+        ...s.notifications,
+      ],
+      audit: [audit(session, "Ticket resolved", `${ticket.id} · ${remarks}`), ...s.audit],
+    }));
+    toast.success(`${ticket.id} marked as resolved`);
+  }
+
+  const isPdfAttachment = Boolean(
+    selectedTicket &&
+      (selectedTicket.attachmentMimeType === "application/pdf" ||
+        selectedTicket.attachmentName?.toLowerCase().endsWith(".pdf"))
+  );
+  const isImageAttachment = Boolean(
+    selectedTicket &&
+      (selectedTicket.attachmentMimeType?.startsWith("image/") ||
+        /\.(png|jpe?g|webp|gif)$/i.test(selectedTicket.attachmentName || ""))
+  );
+
+  return (
+    <div className="space-y-6">
+      <Heading
+        eyebrow="SUPPORT"
+        title="Ticket centre"
+        body={
+          mode === "oversight"
+            ? "Operations owns day-to-day ticket triage and resolution for customers and vendors. Admin and Operations can open any ticket, inspect attached PDFs, and record resolution remarks visible to the creator."
+            : "Raise and track account, order, catalogue, payment or delivery issues raised by customers and vendors. She Agent can create a ticket in the same role scope."
+        }
+      />
+      {mode === "oversight" && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+          <b>{open}</b> ticket(s) currently open across the platform. Click any ticket to open its full details, view attached PDF documents, and resolve with remarks.
+        </div>
+      )}
+      <div className={mode === "oversight" ? "" : "grid gap-5 xl:grid-cols-[1fr_380px]"}>
+        {mode !== "oversight" && (
+          <aside className="space-y-4 xl:order-2">
+            <div className="rounded-3xl bg-[#155F65] p-5 text-white">
+              <h3 className="text-xl font-bold">We are here every day</h3>
+              <p className="mt-1 text-xs font-medium">Monday to Sunday, 9:30 AM to 7:00 PM</p>
+              <div className="mt-3 space-y-2 text-sm font-semibold">
+                <div className="flex items-center gap-2"><PhoneCall className="size-5" />9600037836</div>
+                <div className="flex items-center gap-2"><MessageCircle className="size-5" />WhatsApp 9600037836</div>
+                <div className="flex items-center gap-2"><Send className="size-5" />support@sheplates.com</div>
+              </div>
+            </div>
+            <div className="surface-card space-y-3 rounded-[28px] p-5">
+              <Field label="Category">
+                <Select value={category} onValueChange={setCategory}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{["Order", "Delivery", "Payment", "Account", "Catalogue", "Verification", "Other"].map((x) => <SelectItem key={x} value={x}>{x}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+              <Field label="Subject"><input value={subject} onChange={(e) => setSubject(e.target.value)} className={inputClass} /></Field>
+              <Field label="Details"><Textarea value={description} onChange={(e) => setDescription(e.target.value)} className="min-h-28 rounded-xl" /></Field>
+              <label className="block cursor-pointer rounded-xl border border-dashed p-3 text-sm">
+                <input type="file" accept=".pdf,application/pdf,image/*" className="hidden" onChange={(e) => { handleAttachmentSelect(e.target.files?.[0] || null); e.target.value = ""; }} />
+                <Upload className="mr-2 inline size-4" />
+                {readingFile ? "Reading attachment…" : file?.name || "Attach PDF or document"}
+              </label>
+              <Button onClick={create} disabled={readingFile} className="w-full"><TicketCheck />Create ticket</Button>
+            </div>
+          </aside>
+        )}
+        <div className="space-y-3">
+          {visible.length ? (
+            visible.map((ticket) => (
+              <div
+                key={ticket.id}
+                className="surface-card rounded-3xl p-5"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <b>{ticket.subject}</b>
+                  <Status>{ticket.status}</Status>
+                  <Status>{ticket.creatorRole}</Status>
+                  {ticket.attachmentName && (
+                    <button
+                      type="button"
+                      onClick={() => openDocumentOnly(ticket)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-bold text-red-700 transition hover:bg-red-100"
+                    >
+                      <FileText className="size-3" />
+                      {ticket.attachmentName}
+                    </button>
+                  )}
+                  <span className="ml-auto font-mono text-xs">{ticket.id}</span>
+                </div>
+                <p className="mt-2 text-sm text-stone-500">{ticket.description}</p>
+                <div className="mt-3 text-xs text-stone-400">
+                  {ticket.creatorEmail} · {ticket.category} · {ticket.createdVia} · {ticket.attachmentName || "No attachment"} · {ticket.at}
+                </div>
+                {ticket.resolutionRemarks && (
+                  <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-950">
+                    <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-emerald-800">
+                      <CheckCircle2 className="size-3.5" />
+                      Resolution remarks
+                      {ticket.resolvedAt ? <span className="ml-auto font-normal normal-case text-emerald-700">{ticket.resolvedAt}</span> : null}
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-sm">{ticket.resolutionRemarks}</p>
+                  </div>
+                )}
+                {canResolve && ticket.status !== "Resolved" && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      className="bg-[#155F65] text-white hover:bg-[#0F4A4F]"
+                      onClick={() => openResolveTicket(ticket)}
+                    >
+                      <CheckCircle2 className="size-3.5" />
+                      Resolve
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))
+          ) : (
+            <Empty icon={TicketCheck} title="No tickets in your scope" body="New support requests will appear here." />
+          )}
+        </div>
+      </div>
+
+      <Dialog open={Boolean(selectedTicket)} onOpenChange={(isOpen) => !isOpen && setSelectedTicketId(null)}>
+        <DialogContent className="max-h-[92vh] overflow-y-auto rounded-[28px] sm:max-w-3xl">
+          {selectedTicket && dialogMode === "document" && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 pr-6 text-lg font-black text-[#202827]">
+                  <FileText className="size-5 text-[#155F65]" />
+                  {selectedTicket.attachmentName || "Attached document"}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-stone-500">
+                  {selectedTicket.id} · {selectedTicket.subject}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-3 py-1">
+                {(attachmentBlobUrl || selectedTicket.attachmentDataUrl) ? (
+                  <>
+                    <div className="flex justify-end">
+                      <a
+                        href={attachmentBlobUrl || selectedTicket.attachmentDataUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-stone-200 px-3 text-xs font-bold text-[#202827] hover:bg-stone-50"
+                      >
+                        <ExternalLink className="size-3.5 text-[#155F65]" />
+                        Open in new tab
+                      </a>
+                    </div>
+                    <div className="overflow-hidden rounded-2xl border border-stone-200 bg-stone-100">
+                      {isPdfAttachment ? (
+                        <iframe
+                          src={`${attachmentBlobUrl || selectedTicket.attachmentDataUrl}#toolbar=1&navpanes=0`}
+                          title={selectedTicket.attachmentName || "Ticket attachment PDF"}
+                          className="h-[520px] w-full border-0"
+                        />
+                      ) : isImageAttachment ? (
+                        <img
+                          src={attachmentBlobUrl || selectedTicket.attachmentDataUrl}
+                          alt={selectedTicket.attachmentName || "Ticket attachment"}
+                          className="max-h-[520px] w-full object-contain"
+                        />
+                      ) : (
+                        <div className="p-6 text-center text-sm text-stone-600">
+                          Preview is available in a new tab for this file type.{" "}
+                          <a href={attachmentBlobUrl || selectedTicket.attachmentDataUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-[#155F65] underline">
+                            Open {selectedTicket.attachmentName}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-600">
+                    This ticket records attachment <b>{selectedTicket.attachmentName}</b>, but no file preview data was saved for it.
+                  </p>
+                )}
+              </div>
+              <DialogFooter className="flex flex-row justify-end pt-2">
+                <Button type="button" variant="outline" onClick={() => setSelectedTicketId(null)}>
+                  Close
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+          {selectedTicket && dialogMode === "resolve" && (
+            <>
+              <DialogHeader>
+                <div className="flex flex-wrap items-center gap-2 pr-6">
+                  <Status>{selectedTicket.status}</Status>
+                  <Status>{selectedTicket.creatorRole}</Status>
+                  <span className="font-mono text-xs text-stone-400">{selectedTicket.id}</span>
+                </div>
+                <DialogTitle className="pt-1 text-xl font-black text-[#202827]">{selectedTicket.subject}</DialogTitle>
+                <DialogDescription className="text-xs text-stone-500">
+                  Raised by <b>{selectedTicket.creatorEmail}</b> ({selectedTicket.creatorRole}) · {selectedTicket.category} · {selectedTicket.createdVia} · {selectedTicket.at}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-1">
+                <div className="rounded-2xl bg-[#EEF2F2] p-4">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-stone-500">Issue details</div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm leading-6 text-[#202827]">{selectedTicket.description}</p>
+                </div>
+
+                <div className="rounded-2xl border border-stone-200 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileText className="size-4 text-[#155F65]" />
+                      <span className="text-sm font-bold text-[#202827]">
+                        {selectedTicket.attachmentName || "No document attached"}
+                      </span>
+                    </div>
+                    {selectedTicket.attachmentName && attachmentBlobUrl && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowAttachmentPreview((prev) => !prev)}
+                        >
+                          <Eye className="size-3.5" />
+                          {showAttachmentPreview ? "Hide preview" : "View document"}
+                        </Button>
+                        <a
+                          href={attachmentBlobUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-stone-200 px-3 text-xs font-bold text-[#202827] hover:bg-stone-50"
+                        >
+                          <ExternalLink className="size-3.5 text-[#155F65]" />
+                          Open in new tab
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedTicket.attachmentName && !attachmentBlobUrl && (
+                    <p className="mt-2 text-xs text-stone-500">
+                      This ticket records attachment <b>{selectedTicket.attachmentName}</b>, but no file preview data was saved for it.
+                    </p>
+                  )}
+
+                  {showAttachmentPreview && (attachmentBlobUrl || selectedTicket.attachmentDataUrl) && (
+                    <div className="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-stone-100">
+                      {isPdfAttachment ? (
+                        <iframe
+                          src={`${attachmentBlobUrl || selectedTicket.attachmentDataUrl}#toolbar=1&navpanes=0`}
+                          title={selectedTicket.attachmentName || "Ticket attachment PDF"}
+                          className="h-[420px] w-full border-0"
+                        />
+                      ) : isImageAttachment ? (
+                        <img
+                          src={attachmentBlobUrl || selectedTicket.attachmentDataUrl}
+                          alt={selectedTicket.attachmentName || "Ticket attachment"}
+                          className="max-h-[420px] w-full object-contain"
+                        />
+                      ) : (
+                        <div className="p-6 text-center text-sm text-stone-600">
+                          Preview is available in a new tab for this file type.{" "}
+                          <a href={attachmentBlobUrl || selectedTicket.attachmentDataUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-[#155F65] underline">
+                            Open {selectedTicket.attachmentName}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {selectedTicket.status === "Resolved" && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-950">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-800">
+                      <CheckCircle2 className="size-4" />
+                      Resolution remarks
+                      {selectedTicket.resolvedBy && (
+                        <span className="ml-auto font-normal normal-case text-emerald-700">
+                          Resolved by {selectedTicket.resolvedBy}
+                          {selectedTicket.resolvedAt ? ` · ${selectedTicket.resolvedAt}` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6">
+                      {selectedTicket.resolutionRemarks || "Resolved without additional remarks."}
+                    </p>
+                  </div>
+                )}
+
+                {canResolve && selectedTicket.status !== "Resolved" && (
+                  <div className="space-y-2 rounded-2xl border border-[#155F65]/20 bg-[#F4FAFA] p-4">
+                    <label htmlFor="ticket-resolution-remarks" className="block text-xs font-black uppercase tracking-wider text-[#155F65]">
+                      Resolution remarks <span className="text-rose-600">*</span>
+                    </label>
+                    <Textarea
+                      id="ticket-resolution-remarks"
+                      value={resolutionRemarks}
+                      onChange={(e) => setResolutionRemarks(e.target.value)}
+                      rows={3}
+                      maxLength={1000}
+                      placeholder="Enter clear resolution remarks for the customer or vendor..."
+                      className="rounded-xl bg-white"
+                    />
+                    <p className="text-xs text-stone-500">
+                      These remarks will be visible to the {selectedTicket.creatorRole} in their Ticket centre.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter className="flex flex-row justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setSelectedTicketId(null)}>
+                  Close
+                </Button>
+                {canResolve && selectedTicket.status !== "Resolved" && (
+                  <Button
+                    type="button"
+                    className="bg-[#155F65] text-white hover:bg-[#0F4A4F]"
+                    onClick={() => resolveTicket(selectedTicket)}
+                  >
+                    <CheckCircle2 className="size-4" />
+                    Resolve ticket
+                  </Button>
+                )}
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }
 
 function computeBusinessHealth(state: V3State) {
