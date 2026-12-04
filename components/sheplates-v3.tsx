@@ -606,7 +606,7 @@ const nav: Record<Role, string[]> = {
   customer: ["Marketplace", "Search", "Maps", "Schedules", "Food Drops", "Stories", "Profile", "Cart", "Wishlist", "My schedule", "Monthly requirement", "My quotations", "Orders", "Profile & food", "Ticket centre", "Notifications"],
   vendor: ["Dashboard", "AI insights", "Buy credits", "Online shop & POS", "Store & radius", "Verification", "Catalog", "Food Drops", "Food Shorts", "Quote opportunities", "Orders", "Delivery team", "People followers", "Settlements", "Ticket centre", "Notifications"],
   operations: ["Command centre", "Notifications", "AI insights", "Vendor credits", "P0 Connect vendors", "Vendor onboarding", "Vendor verification", "Store & radius", "Item pricing", "RFQ desk", "Orders", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre"],
-  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor credits", "Vendors and Plans", "Item pricing", "Pricing policies", "Orders", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
+  admin: ["Executive view", "AI insights", "Homepage & campaigns", "Users", "P0 Connect vendors", "Vendor credits", "Vendor onboarding", "Vendor verification", "Store & radius", "Vendors and Plans", "Item pricing", "Pricing policies", "RFQ desk", "Orders", "Cancellations", "Vendor payments", "Reports", "Stories monitor", "Ticket centre", "Audit log", "Notifications"],
 };
 const navIcons: Record<string, typeof Store> = {
   "Stories monitor": Play,
@@ -2313,7 +2313,7 @@ export function SheplatesV3() {
     ? { Orders: state.orders.filter((o) => o.status === "Scheduled" && vendorFor(state, session)?.id === o.vendorId && (o.payment === "Paid" || Boolean(o.foodDropId) || o.paymentProvider === "food_drop_pickup")).length }
     : role === "operations"
       ? { "Vendor verification": state.vendors.filter((v) => v.vendorKind !== "p0_connect" && ["Submitted", "Under review"].includes(v.verification)).length, "Ticket centre": openTicketCount, Cancellations: state.cancellations.filter((x) => x.status === "Awaiting operations").length }
-      : role === "admin" ? { "Ticket centre": openTicketCount } : {};
+      : role === "admin" ? { "Vendor verification": state.vendors.filter((v) => v.vendorKind !== "p0_connect" && ["Submitted", "Under review"].includes(v.verification)).length, "Ticket centre": openTicketCount, Cancellations: state.cancellations.filter((x) => x.status === "Awaiting operations").length } : {};
 
   let vendorNavItems = nav[role];
   if (role === "vendor") {
@@ -11795,7 +11795,12 @@ function DeliverySlotsSection({
     if (active === "AI insights") return <AIInsights role="admin" state={state} />;
     if (active === "Vendor credits") return <AdminVendorCreditsManagement state={state} setState={setState} session={session} vendors={state.vendors} />;
     if (active === "P0 Connect vendors") return <P0VendorManagement role="admin" />;
+    if (active === "Vendor onboarding") return <OperationsOnboard session={session} state={state} setState={setState} />;
+    if (active === "Vendor verification") return <OperationsVerification session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
+    if (active === "Store & radius") return <OperationsStoreRadius session={session} state={state} setState={setState} />;
+    if (active === "RFQ desk") return isLiveSupabaseMode() ? <LiveRfqDesk /> : <RFQDesk state={state} />;
     if (active === "Orders") return <OrdersV4 session={session} state={state} setState={setState} scope="operations" />;
+    if (active === "Cancellations") return <Cancellations session={session} state={state} setState={setState} />;
     if (active === "Homepage & campaigns") return <HomepageCampaigns session={session} state={state} setState={setState} />;
     if (active === "Users") return <UsersView session={session} state={state} setState={setState} />;
     if (active === "Vendors and Plans") return <Plans session={session} state={state} setState={setState} onOpenVendorProfile={onOpenVendorProfile} />;
