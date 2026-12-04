@@ -9437,6 +9437,13 @@ function DeliverySlotsSection({
               })),
             ],
           } : x),
+          notifications: resubmit
+            ? [
+              notice("operations@sheplates.demo", "operations", "Vendor resubmitted verification", `${vendor.businessName} updated certification details for review.`),
+              notice("admin@sheplates.demo", "admin", "Vendor resubmitted verification", `${vendor.businessName} updated certification details for review.`),
+              ...s.notifications,
+            ]
+            : s.notifications,
           audit: [audit(session, resubmit ? "Resubmitted verification" : "Edited verification details", vendor.businessName), ...s.audit]
         }));
         setEditing(false); toast.success(resubmit ? "Verification resubmitted for review" : "Verification details saved");
@@ -10923,8 +10930,8 @@ function DeliverySlotsSection({
     const tabs = ["All", "Submitted", "Under review", "Changes required"] as const;
     const filtered = tab === "All" ? vendors : vendors.filter((vendor) => vendor.verification === tab);
     const shown = [...filtered].sort((a, b) => {
-      const aPriority = (a.pendingCategory ? 2 : 0) + ((a.outlets || []).some((o) => o.active === false) ? 1 : 0);
-      const bPriority = (b.pendingCategory ? 2 : 0) + ((b.outlets || []).some((o) => o.active === false) ? 1 : 0);
+      const aPriority = (a.pendingCategory ? 4 : 0) + ((a.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(a.verification) ? 1 : 0);
+      const bPriority = (b.pendingCategory ? 4 : 0) + ((b.outlets || []).some((o) => o.active === false) ? 2 : 0) + (["Submitted", "Under review", "Changes required"].includes(b.verification) ? 1 : 0);
       return bPriority - aPriority;
     });
     const picked = shown.find((vendor) => vendor.id === pickedId) || shown[0];
@@ -10932,7 +10939,7 @@ function DeliverySlotsSection({
 
     const pickedDocs = picked
       ? picked.documents?.length
-        ? picked.documents
+        ? picked.documents.filter((doc) => !doc.isHistory)
         : picked.fssaiNumber || picked.certificateName
           ? [{ id: "cert-0", documentType: "food_certificate", title: "Food Safety Certificate (FSSAI)" }]
           : []

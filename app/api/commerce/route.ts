@@ -1447,19 +1447,20 @@ export async function POST(request: Request) {
           expiry_date: expiryDate,
           verification_status: isResubmit ? "submitted" : "draft",
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         };
         const insRes = await admin.from("vendor_documents").insert(insertPayload);
         if (insRes.error && /file_name/i.test(insRes.error.message)) {
           delete insertPayload.file_name;
-          await admin.from("vendor_documents").insert(insertPayload);
+          const retryRes = await admin.from("vendor_documents").insert(insertPayload);
+          if (retryRes.error) throw retryRes.error;
+        } else if (insRes.error) {
+          throw insRes.error;
         }
       } else if (existing?.id) {
         // Update the current document
         const updatePayload: Record<string, unknown> = {
           document_number: documentNumber,
           expiry_date: expiryDate,
-          updated_at: new Date().toISOString(),
         };
         if (docPath && docPath !== "pending-upload") updatePayload.storage_path = docPath;
         if (docFileName) updatePayload.file_name = docFileName;
@@ -1468,7 +1469,10 @@ export async function POST(request: Request) {
         const updRes = await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
         if (updRes.error && /file_name/i.test(updRes.error.message)) {
           delete updatePayload.file_name;
-          await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+          const retryRes = await admin.from("vendor_documents").update(updatePayload).eq("id", existing.id);
+          if (retryRes.error) throw retryRes.error;
+        } else if (updRes.error) {
+          throw updRes.error;
         }
       } else {
         // First time adding document
@@ -1481,12 +1485,14 @@ export async function POST(request: Request) {
           expiry_date: expiryDate,
           verification_status: isResubmit ? "submitted" : "draft",
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         };
         const insRes = await admin.from("vendor_documents").insert(insertPayload);
         if (insRes.error && /file_name/i.test(insRes.error.message)) {
           delete insertPayload.file_name;
-          await admin.from("vendor_documents").insert(insertPayload);
+          const retryRes = await admin.from("vendor_documents").insert(insertPayload);
+          if (retryRes.error) throw retryRes.error;
+        } else if (insRes.error) {
+          throw insRes.error;
         }
       }
 

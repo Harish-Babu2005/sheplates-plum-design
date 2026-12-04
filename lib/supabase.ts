@@ -1889,6 +1889,18 @@ export type LiveCommerceSnapshot = {
   deliverySlots?: Array<Record<string, unknown>>;
 };
 
+async function parseJsonSafe<T extends Record<string, unknown>>(response: Response, fallbackError: string): Promise<T> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    if (response.status === 413 || /payload too large/i.test(text)) {
+      throw new Error("File is too large for the server (413 Payload Too Large). Please upload a smaller PDF (under 4 MB).");
+    }
+    throw new Error(text.trim() || fallbackError);
+  }
+}
+
 async function commerceRequest(body?: Record<string, unknown>) {
   const token = await getAccessToken();
   const response = await fetch("/api/commerce", {
@@ -1896,7 +1908,7 @@ async function commerceRequest(body?: Record<string, unknown>) {
     headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const result = await response.json() as Record<string, unknown> & { error?: string };
+  const result = await parseJsonSafe<Record<string, unknown> & { error?: string }>(response, "The latest commerce data could not be saved.");
   if (!response.ok) throw new Error(result.error || "The latest commerce data could not be saved.");
   return result;
 }
@@ -2100,7 +2112,7 @@ export async function uploadLiveCertificate(input: {
   if (input.documentNumber) form.append("documentNumber", input.documentNumber);
   if (input.expiryDate) form.append("expiryDate", input.expiryDate);
   const response = await fetch("/api/certificate-upload", { method: "POST", headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: form });
-  const result = await response.json() as { path?: string; fileName?: string; error?: string };
+  const result = await parseJsonSafe<{ path?: string; fileName?: string; error?: string }>(response, "Certificate upload failed.");
   if (!response.ok) throw new Error(result.error || "Certificate upload failed.");
   return result;
 }
